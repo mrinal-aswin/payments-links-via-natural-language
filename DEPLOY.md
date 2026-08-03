@@ -53,7 +53,12 @@ No real money is ever at risk — the live rail stays off by construction.
 - `PUBLIC_BASE_URL` **must** match the deployed URL — link URLs embed it.
 - `NODE_ENV=production` makes the app **refuse the dev encryption key** and require `PUBLIC_BASE_URL`.
 - Demo payer OTP: `fly secrets set PAYER_AUTH_ENABLED=true`. Gate spam: `MERCHANT_AUTH_ENABLED=true`.
-- LLM fallback: `fly secrets set MODEL_API_KEY=…`.
+- **LLM fallback (ADR-0011):** `fly secrets set MODEL_API_KEY=<gemini-key>`. Provider defaults to
+  Gemini (`MODEL_PROVIDER=gemini`, `MODEL_ID=gemini-2.5-flash` — both overridable). Off by
+  default; empty/unset ⇒ rules-only. The rules parser always wins on amount/currency/alias and the
+  LLM path force-confirms, so the model can never move money. **Privacy:** when enabled, the NL
+  instruction text (which may include amount/alias/name/purpose) is sent to Google — the boot log
+  says so loudly. Nothing sensitive ever enters a shareable URL (server-side call only).
 - Harden persistence to Postgres later by adding a store adapter (the store port makes it a data change, not a rewrite).
 
 ## Other hosts

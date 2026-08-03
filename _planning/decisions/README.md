@@ -27,7 +27,10 @@ the "why" auditable and stops us re-litigating settled choices.
 | [0008](0008-authenticated-merchant-create.md) | Authenticated merchant create + velocity caps | Accepted | supersedes ADR-0003 |
 | [0009](0009-sandbox-real-rail.md) | Real rail behind a live flag + sandbox smoke gate | Accepted | M3 rail |
 | [0010](0010-adopt-stripi-design-language.md) | Adopt Stripe-inspired "Stripi" UI design language | Accepted | UI theme (supersedes M4 Nomod theme) |
+| [0011](0011-gemini-first-llm-fallback-provider.md) | Gemini is the first real LLM fallback provider (behind the ModelClient port) | Accepted | M2 LLM fallback (builds on ADR-0006) |
 
 _All 10 open questions resolved (2026-08-03). ADR-0006 re-sequences Q8: the deterministic
 rules NL parser is now the MVP front-end (Phase 0); only the LLM fallback stays deferred to
-Phase 1. Spec + blueprint propagated to match._
+Phase 1. Spec + blueprint propagated to match. ADR-0011 completes that fallback by wiring a
+real Gemini provider behind the port — the deterministic core and all safety invariants are
+unchanged._

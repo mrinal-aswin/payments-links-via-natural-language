@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { buildApp } from "../src/server/app";
 import { SqliteStore } from "../src/store/sqlite";
 import { MockProvider } from "../src/rail/provider";
+import { StubModelClient } from "../src/parser/model-client";
 
 function mk() {
   const store = new SqliteStore(":memory:");
@@ -100,6 +101,30 @@ describe("HTTP: create + leak-proof resolve + cancel/revoke", () => {
     const ok = await app.inject({ method: "POST", url: `/v1/payment-intents/${id}/cancel`, headers: { authorization: `Bearer ${mgmt}` } });
     expect(ok.statusCode).toBe(200);
     expect(ok.json().status).toBe("canceled");
+    await app.close();
+  });
+});
+
+describe("HTTP: /parse — rules-first with optional LLM escalation (ADR-0011)", () => {
+  it("with a model wired, a fillable-gap instruction escalates over the wire and force-confirms", async () => {
+    const store = new SqliteStore(":memory:");
+    const model = new StubModelClient({ alias: "ranjit@upi" }); // fills the genuinely-missing alias
+    const app = buildApp({ store, provider: new MockProvider(), publicBaseUrl: "https://pay.example.com", model });
+    const res = await app.inject({ method: "POST", url: "/parse", payload: { text: "collect AED 500 from ranjith" } });
+    const j = res.json();
+    expect(j.ok).toBe(true);
+    expect(j.decision).toBe("force_confirm"); // LLM path always force-confirms
+    expect(j.charge.amountMinor).toBe(50000); // rules amount wins over the wire
+    expect(j.flags.map((f: { code: string }) => f.code)).toContain("llm_fallback");
+    expect(model.callCount()).toBe(1); // proves deps.model actually reached parseWithFallback
+    await app.close();
+  });
+
+  it("with NO model wired, the same instruction returns the rules refusal (no escalation)", async () => {
+    const store = new SqliteStore(":memory:");
+    const app = buildApp({ store, provider: new MockProvider(), publicBaseUrl: "https://pay.example.com" });
+    const res = await app.inject({ method: "POST", url: "/parse", payload: { text: "collect AED 500 from ranjith" } });
+    expect(res.json().ok).toBe(false); // rules-only: alias missing -> refuse
     await app.close();
   });
 });

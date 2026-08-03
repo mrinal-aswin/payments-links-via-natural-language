@@ -47,7 +47,10 @@ export async function parseWithFallback(input: string, model?: ModelClient): Pro
   const amt = scanAmounts(amountText, exponentOf(currency));
   let amountMinor: number | undefined;
   if (!amt.refuse && amt.tokens.length === 1) amountMinor = amt.tokens[0].minor;
-  else if (typeof ext.amountMinor === "number") amountMinor = ext.amountMinor;
+  // The model may fill the amount ONLY when the rules found NONE (genuinely missing) and did not
+  // refuse. An AMBIGUOUS (>=2 tokens) or MALFORMED (amt.refuse) rules scan must refuse — never be
+  // resolved by the model — else "ambiguity is not fillable" / "rules win on amount" is bypassed.
+  else if (!amt.refuse && amt.tokens.length === 0 && typeof ext.amountMinor === "number") amountMinor = ext.amountMinor;
   if (amountMinor === undefined) return rules;
 
   const candidate: RawChargeInput = {

@@ -5,7 +5,8 @@ import { validate, type RawChargeInput } from "../domain/validate";
 import { ValidationError } from "../domain/errors";
 import { createHash } from "node:crypto";
 import { termsHash } from "../parser/confirm";
-import { parse } from "../parser/parser";
+import { parseWithFallback } from "../parser/fallback";
+import type { ModelClient } from "../parser/model-client";
 import { csprngToken, managementToken, newId } from "../util/ids";
 import { TERMINAL_STATUSES } from "../domain/types";
 import type { Provider } from "../rail/provider";
@@ -23,6 +24,7 @@ export interface Deps {
   railWebhookSecret?: string; // ADR-0009; when set, mounts the signed settlement webhook
   auditBeforeCollect?: (rec: { intentId: string; idempotencyKey: string; amountMinor: number; currency: string; at: number }) => void;
   metrics?: import("../obs/metrics").Metrics; // observability counters (M3)
+  model?: ModelClient; // ADR-0011; when set, /parse escalates to the LLM on a fillable gap
 }
 
 /**
@@ -49,10 +51,12 @@ export function buildApp(deps: Deps): FastifyInstance {
     return r.intent.status === "canceled" || r.intent.status === "expired";
   }
 
-  // 0) Parse an NL instruction (for the web client) — pure, no side effect
+  // 0) Parse an NL instruction (for the web client). Rules-first; escalates to the LLM
+  //    ONLY on a fillable gap when a model is wired (ADR-0011). With no model this is the
+  //    pure, side-effect-free rules parse; with a model it may call the provider.
   app.post("/parse", async (req) => {
     const text = (req.body as { text?: string } | undefined)?.text ?? "";
-    return parse(text);
+    return parseWithFallback(text, deps.model);
   });
 
   // 1) Create payment intent — ANONYMOUS (no Authorization)
