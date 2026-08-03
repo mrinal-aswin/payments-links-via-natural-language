@@ -1,8 +1,15 @@
-import { Routes, Route, Link } from "react-router-dom";
+import { Routes, Route, NavLink } from "react-router-dom";
 import { ThemeToggle } from "./theme";
+import Author from "./pages/Author";
+import Dashboard from "./pages/Dashboard";
 import { Button, StatusBadge, FlagChip, AmountDisplay, CopyField, Card, useToast } from "./ui";
 
-export function Header() {
+const navStyle = ({ isActive }: { isActive: boolean }) => ({
+  textDecoration: "none",
+  color: isActive ? "var(--brand)" : "var(--muted)",
+});
+
+function Header() {
   return (
     <header>
       <div className="bar">
@@ -12,20 +19,15 @@ export function Header() {
           </svg>
         </div>
         <div className="word">Collect<small>payment links from plain words</small></div>
+        <nav className="row" style={{ marginLeft: 14, gap: 12, fontSize: 14, fontWeight: 600 }}>
+          <NavLink to="/" style={navStyle} end>New</NavLink>
+          <NavLink to="/dashboard" style={navStyle}>Session</NavLink>
+          <NavLink to="/kit" style={navStyle}>Kit</NavLink>
+        </nav>
         <div className="spacer" />
         <ThemeToggle />
       </div>
     </header>
-  );
-}
-
-function Home() {
-  return (
-    <div className="intro" style={{ padding: "44px 0", maxWidth: 640 }}>
-      <div className="eyebrow">M4 · Web UI</div>
-      <h1 style={{ fontSize: 40, fontWeight: 800, margin: "10px 0 12px", lineHeight: 1.05 }}>Turn a sentence into a payment link.</h1>
-      <p className="muted" style={{ fontSize: 17 }}>Foundation ready — theme tokens, component kit, and the typed API client. <Link to="/kit">View the component kit →</Link></p>
-    </div>
   );
 }
 
@@ -37,21 +39,14 @@ function Kit() {
       <Card className="stack">
         <div className="label" style={{ margin: 0 }}>Buttons</div>
         <div className="row" style={{ flexWrap: "wrap" }}>
-          <Button>Primary</Button>
-          <Button variant="secondary">Secondary</Button>
-          <Button variant="ghost">Ghost</Button>
-          <Button variant="danger">Danger</Button>
+          <Button>Primary</Button><Button variant="secondary">Secondary</Button><Button variant="ghost">Ghost</Button><Button variant="danger">Danger</Button>
         </div>
       </Card>
       <Card className="stack">
         <div className="label" style={{ margin: 0 }}>Status</div>
-        <div className="chips">
-          {["created", "collecting", "succeeded", "failed", "expired"].map((s) => <StatusBadge key={s} status={s} />)}
-        </div>
+        <div className="chips">{["created", "collecting", "succeeded", "failed", "expired"].map((s) => <StatusBadge key={s} status={s} />)}</div>
         <div className="label" style={{ margin: "6px 0 0" }}>Parser flags</div>
-        <div className="chips">
-          {["currency_assumed_aed", "amount_large", "alias_unverified"].map((c) => <FlagChip key={c} flag={{ code: c, field: "x" }} />)}
-        </div>
+        <div className="chips">{["currency_assumed_aed", "amount_large", "alias_unverified"].map((c) => <FlagChip key={c} flag={{ code: c, field: "x" }} />)}</div>
       </Card>
       <Card className="stack">
         <div className="label" style={{ margin: 0 }}>Amount + copy</div>
@@ -68,7 +63,8 @@ export default function App() {
       <Header />
       <div className="wrap">
         <Routes>
-          <Route path="/" element={<Home />} />
+          <Route path="/" element={<Author />} />
+          <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/kit" element={<Kit />} />
         </Routes>
       </div>
