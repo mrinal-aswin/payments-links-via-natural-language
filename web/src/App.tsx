@@ -62,14 +62,14 @@ export default function App() {
   return (
     <>
       <Header />
-      <div className="wrap">
+      <main className="wrap">
         <Routes>
           <Route path="/" element={<Author />} />
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/i/:token" element={<Payer />} />
           <Route path="/kit" element={<Kit />} />
         </Routes>
-      </div>
+      </main>
     </>
   );
 }
