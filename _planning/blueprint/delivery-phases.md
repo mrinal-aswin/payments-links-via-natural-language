@@ -74,6 +74,22 @@ a real rail.
 - Observability metrics + alerts (parse success, collect success/decline, latency); tracing; provider circuit breaker
 - CI: fast deterministic PR gate; nightly contract job; artifacts on non-tag builds; `paths-ignore` docs; runbook + PR template enforcing the DoD
 
+## Phase 3 → Milestone M4 — Web UI (Nomod-inspired theme)
+
+**Goal:** a polished web client for both flows, themed in a Nomod-inspired blue-gradient
+fintech style, that consumes the existing API without weakening the security model. See
+[`../ui/`](../ui/README.md).
+
+- Vite + React + TS + Tailwind scaffold; design tokens (light/dark) + base component kit
+- **Author flow:** NL input → confirm gate UI (force-confirm flags block one-click) →
+  create → link-created (copy/QR/WhatsApp share, one-time management token) → cancel/revoke
+- **Payer flow (leak-proof):** generic landing shell (noindex/no-referrer/no-store, no
+  sensitive data) → "Review details" gesture (`POST /details`) → confirm & pay → poll
+  status; uniform 404; OTP step when payer auth is enabled
+- Accessibility (WCAG AA), responsive/mobile, loading/empty/error states
+- Component tests (Vitest + Testing Library) + Playwright e2e for both flows; CI `web` job
+- Non-deployable practice build (mock rail), like every other phase
+
 ## Dependency notes
 
 - **Deployability is a Phase 2 concern**, not Phase 0: payer auth ([ADR-0001](../decisions/0001-payer-auth-none-mvp-non-deployable.md))
