@@ -22,8 +22,10 @@ describe("accessibility", () => {
     expect(screen.getByRole("textbox", { name: /payment instruction/i })).toBeInTheDocument();
   });
 
-  it("the payer landing exposes an accessible primary action", () => {
+  it("the payer landing (dark shell) exposes an accessible primary action and no sensitive text", () => {
     renderApp("/i/TOK");
     expect(screen.getByRole("button", { name: /review details/i })).toBeInTheDocument();
+    // leak-proof: nothing sensitive rendered before the gesture
+    expect(screen.queryByText(/AED/)).toBeNull();
   });
 });
