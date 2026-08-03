@@ -60,7 +60,7 @@ export default function Payer() {
 
   return (
     <div style={{ padding: "40px 0", display: "grid", placeItems: "center" }}>
-      <div className="frame" style={{ maxWidth: 400, width: "100%" }}>
+      <div className="frame dark" style={{ maxWidth: 400, width: "100%" }}>
         <div className="fbar"><span className="dot" /><span className="mono" style={{ fontSize: 12 }}>pay.example.com/i/{token.slice(0, 6)}…</span></div>
         <div className="fbody">
           {step === "landing" && (
