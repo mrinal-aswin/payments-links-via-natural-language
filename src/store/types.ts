@@ -73,5 +73,9 @@ export interface Store {
   cancelIntent(intentId: string, now: number): boolean;
   revokeLink(token: string, now: number): boolean;
   recordTransition(intentId: string, from: IntentStatus, to: IntentStatus, reason: string, now: number): void;
+  /** Retention: purge intents (and their children) whose expiry is older than `cutoff`. */
+  purgeExpired(cutoff: number): number;
+  /** DPDP erasure: overwrite the encrypted PII columns; the non-PII ledger stays intact. */
+  shredIntentPii(intentId: string): void;
   close(): void;
 }
