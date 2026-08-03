@@ -1,56 +1,45 @@
-# UI — Design System (Nomod-inspired)
+# UI — Design System (Stripe-inspired "Stripi", M5)
 
-A blue-dominant, gradient-forward fintech theme: clean, minimal, bold headings,
-rounded cards, soft shadows, a fast/trustworthy mood. Tokens are CSS variables so
-light/dark and future rebrands are a data change. **Inspired by Nomod's aesthetic; not
-its brand assets.**
+> **Supersedes the M4 Nomod-inspired theme.** Canonical spec: root
+> [DESIGN.md](../../DESIGN.md). ADR: [0010](../decisions/0010-adopt-stripi-design-language.md).
+> Our own product **Collect** in a Stripe-*inspired* language — never Stripe's/Stripi's
+> name, logo, or domain.
 
-## Color tokens
+A financial-infrastructure aesthetic: deep-navy ink, a single electric-indigo CTA, a
+gradient-mesh hero, Inter-300 display with negative tracking, tabular money figures, pill
+buttons, cream-band interludes, and a dark dashboard shell.
 
-### Brand (both themes)
-| token | value | use |
-|---|---|---|
-| `--brand-600` | `#2F6BFF` | primary blue |
-| `--brand-500` | `#3B74FF` | primary hover/lighter |
-| `--brand-700` | `#1E4FD8` | primary pressed |
-| `--accent-violet` | `#7A5CFF` | gradient end / accents |
-| `--gradient-brand` | `linear-gradient(135deg,#3B74FF 0%,#7A5CFF 100%)` | hero + primary CTA |
-| `--success` | `#16B364` | succeeded / paid |
-| `--warning` | `#F5A524` | pending / low-confidence |
-| `--danger` | `#E5484D` | error / revoke |
+## Color tokens (CSS variables)
+- **Brand:** `--primary #533afd`, `--primary-deep #4434d4`, `--primary-press #2e2b8c`, `--primary-soft #665efd`, `--primary-subdued #b9b9f9`, `--brand-dark-900 #1c1e54`
+- **Ink:** `--ink #0d253d` (body text — never pure black), `--ink-2 #273951`, `--ink-mute #64748d`, `--on-primary #fff`
+- **Surface:** `--canvas #fff`, `--canvas-soft #f6f9fc`, `--canvas-cream #f5e9d4`, `--hairline #e3e8ee`, `--hairline-input #a8c3de`
+- **Gradient accents (mesh only, NEVER buttons):** `--ruby #ea2261`, `--magenta #f96bee`, `--lemon #9b6829`
+- **Shadow base:** `rgba(0,55,112,.08)`
 
-### Light theme (`:root`)
-`--bg #F6F8FF` · `--surface #FFFFFF` · `--surface-2 #F1F4FD` · `--border #E4E9F5`
-· `--text #0E1730` · `--text-muted #5B6785`
+## Type — Inter 300 (Sohne substitute), `ss01` global, `tnum` on money
+- Display 56/48/32/26 px, **weight 300**, negative tracking -1.4 → -0.26px, line-height ~1.1
+- Heading 22/20; body 16/15 (weight 300, tracking 0); **body-tabular 14 (`tnum`, -0.42px)**
+- Buttons weight 400; caption 13 (`tnum`); micro-cap 10 uppercase
+- Load Inter 300+400; fall back to SF Pro Display → system-ui. **Never render money without `tnum`.**
 
-### Dark theme (`:root[data-theme="dark"]`, and `@media (prefers-color-scheme: dark)`)
-`--bg #0A0F20` · `--surface #121A30` · `--surface-2 #0F1730` · `--border #232C47`
-· `--text #EAF0FF` · `--text-muted #9AA6C7` (brand + semantic colors unchanged)
+## Shape / elevation / spacing
+- **Radius:** xs 4 · sm 6 (inputs) · md 8 · lg 12 (cards) · xl 16 · **pill 9999 (all buttons)**
+- **Elevation 1:** `rgba(0,55,112,.08) 0 1px 3px` · **2:** `… 0 8px 24px` · **3:** the gradient mesh
+- **Spacing:** 8px base (2/4/8/12/16/24/32/64)
 
-## Shape, elevation, type, motion
-- **Radius:** `sm 8` · `md 12` (inputs/buttons) · `lg 16` (cards) · `xl 24` (sheets) · `pill 999`.
-- **Shadow:** `sm 0 1px 2px rgba(16,23,48,.06)` · `md 0 8px 24px rgba(47,107,255,.10)`
-  · `glow 0 8px 30px rgba(59,116,255,.35)` (primary CTA).
-- **Type:** Inter (fallback `system-ui`). Display 40/700 · H1 32/700 · H2 24/650 ·
-  Body 16/450 · Small 14 · XS 12. Tabular-nums for amounts.
-- **Spacing:** 4px base scale (4,8,12,16,24,32,48,64).
-- **Motion:** 150–200ms ease-out; respect `prefers-reduced-motion`.
+## Signature components
+- `button-primary-pill` (indigo — the only filled CTA per band), `button-secondary` (indigo outline), `button-on-dark` (navy)
+- `card-feature-light` / `card-pricing` (white + hairline), `card-pricing-featured` / dashboard (navy, white text), `card-cream-band` (warm interlude)
+- `text-input` (sm radius, `hairline-input`; focus → indigo), `pill-tag-soft` (subdued indigo)
+- **Gradient-mesh hero backdrop**; **tabular-figure money type**
 
-## Components (the kit)
-- **Button** — `primary` (gradient + glow), `secondary` (surface + border), `ghost`,
-  `danger`; loading + disabled states.
-- **Card / Sheet / Modal** — rounded-lg surface, soft shadow; bottom-sheet on mobile.
-- **Input / Textarea** — the big NL instruction field is the hero input.
-- **AmountDisplay** — formats minor units from the API (tabular-nums); never computes.
-- **StatusBadge** — `created/link_opened` (neutral) · `collecting/pending` (warning) ·
-  `succeeded` (success) · `failed/expired/canceled` (danger/muted).
-- **FlagChip** — low-confidence/force-confirm flags (defaulted currency, large amount,
-  unverified alias) with a tooltip; visually urges review.
-- **CopyField** — token/link/management-token with copy + "shown once" warning.
-- **QRCode**, **ShareButton** (WhatsApp/native share), **ThemeToggle**, **Stepper**
-  (payer flow), **Skeleton**, **EmptyState**, **Toast**.
+## Both themes
+Light is the brand default (white canvas). The **dashboard/app track flips to a dark-navy
+shell** (`brand-dark-900` surfaces, white text) — used for the payer/status "app" frames.
+A full dark mode redefines the same tokens; keep contrast **AA** on both grounds.
 
-## Accessibility (WCAG 2.1 AA)
-Contrast ≥ 4.5:1 for text (validate the gradient-on-white CTA text — use white text on
-the darker gradient stop). Full keyboard nav + visible focus rings (brand). Status is not
-color-only (icon + label). Respect reduced-motion. Touch targets ≥ 44px.
+## Do / Don't (from DESIGN.md)
+Reserve indigo for filled CTAs + link emphasis (sparingly, one per band); display always
+weight 300 with negative tracking; `tnum` on every money cell; `ss01` global. **Don't**
+bump display > 300, add accents outside the gradient stops, use indigo as body text,
+shrink button padding below `8px 16px`, or replace pills with rounded-rects.

@@ -36,5 +36,7 @@ The UI is a thin presentation layer; every rule from the spec/ADRs still holds:
 
 - **Stack:** Vite + React + TypeScript + Tailwind (design tokens as CSS variables).
 - **Scope:** author flow + payer flow + a small design system, delivered as **M4**.
-- **Theme:** Nomod-inspired (blue → violet gradient, rounded cards, soft shadows),
-  **light + dark**, WCAG AA. Not Nomod's logo/name/domain.
+- **Theme (M5, current):** Stripe-inspired "Stripi" — deep-navy ink, electric-indigo CTA,
+  gradient-mesh hero, Inter-300 + `tnum` money, pill buttons, dark dashboard shell. Canonical
+  spec: root [DESIGN.md](../../DESIGN.md) · [ADR-0010](decisions/0010-adopt-stripi-design-language.md).
+  Supersedes the M4 Nomod-inspired theme. Our own product; not Stripe's/Stripi's branding.

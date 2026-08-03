@@ -26,6 +26,7 @@ the "why" auditable and stops us re-litigating settled choices.
 | [0007](0007-payer-auth-at-capture.md) | Payer auth at capture (M3 deployability gate) | Accepted | supersedes ADR-0001 |
 | [0008](0008-authenticated-merchant-create.md) | Authenticated merchant create + velocity caps | Accepted | supersedes ADR-0003 |
 | [0009](0009-sandbox-real-rail.md) | Real rail behind a live flag + sandbox smoke gate | Accepted | M3 rail |
+| [0010](0010-adopt-stripi-design-language.md) | Adopt Stripe-inspired "Stripi" UI design language | Accepted | UI theme (supersedes M4 Nomod theme) |
 
 _All 10 open questions resolved (2026-08-03). ADR-0006 re-sequences Q8: the deterministic
 rules NL parser is now the MVP front-end (Phase 0); only the LLM fallback stays deferred to
