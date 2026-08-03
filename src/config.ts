@@ -18,6 +18,15 @@ export function envStr(name: string, def: string): string {
   return v === undefined || v.trim() === "" ? def : v;
 }
 
+/**
+ * The LLM fallback is enabled ONLY when a model key is present. Both empty-string and
+ * unset resolve to disabled — a missing credential disables the LLM path rather than
+ * crashing the deterministic rules core (ADR-0006 config guard).
+ */
+export function modelEnabled(): boolean {
+  return envStr("MODEL_API_KEY", "") !== "";
+}
+
 export const NON_DEPLOYABLE_BANNER = [
   "==================================================================",
   "  NON-DEPLOYABLE PRACTICE BUILD - MOCK RAIL ONLY.",
