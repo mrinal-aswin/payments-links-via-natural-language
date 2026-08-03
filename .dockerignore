@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+.git
+_planning
+docs
+web/e2e
+web/playwright.config.ts
+**/*.test.ts
+**/*.test.tsx
+test
+*.db
+*.db-*
+.env
+.env.*
+scratchpad
+tmp
