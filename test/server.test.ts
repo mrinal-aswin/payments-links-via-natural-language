@@ -128,3 +128,21 @@ describe("HTTP: /parse — rules-first with optional LLM escalation (ADR-0011)",
     await app.close();
   });
 });
+
+describe("HTTP: /metrics exposes LLM model status (deploy observability)", () => {
+  it("reports the wired model id (never the key)", async () => {
+    const store = new SqliteStore(":memory:");
+    const app = buildApp({ store, provider: new MockProvider(), publicBaseUrl: "https://pay.example.com", model: new StubModelClient(null, "gemini:gemini-2.5-flash") });
+    const j = (await app.inject({ method: "GET", url: "/metrics" })).json();
+    expect(j.model).toEqual({ enabled: true, id: "gemini:gemini-2.5-flash" });
+    await app.close();
+  });
+
+  it("reports disabled when no model is wired", async () => {
+    const store = new SqliteStore(":memory:");
+    const app = buildApp({ store, provider: new MockProvider(), publicBaseUrl: "https://pay.example.com" });
+    const j = (await app.inject({ method: "GET", url: "/metrics" })).json();
+    expect(j.model).toEqual({ enabled: false });
+    await app.close();
+  });
+});

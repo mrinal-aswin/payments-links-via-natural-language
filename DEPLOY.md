@@ -75,9 +75,11 @@ the Actions tab (`.github/workflows/deploy.yml` is `workflow_dispatch`-only so i
 - **Live rail is off by construction** — no real money is ever at risk. `NODE_ENV=production`
   (set in the `Dockerfile`) makes the app **refuse the dev encryption key** and require a base URL
   (satisfied by `RENDER_EXTERNAL_URL` on Render).
-- **LLM fallback (ADR-0011):** set `MODEL_API_KEY=<gemini-key>` to enable (defaults:
-  `MODEL_PROVIDER=gemini`, `MODEL_ID=gemini-2.5-flash`). Off by default; the NL intent text is sent
-  to Google only when enabled. Nothing sensitive ever enters a shareable URL (server-side call).
+- **LLM fallback (ADR-0011):** set `MODEL_API_KEY` **or** `GEMINI_API_KEY` = your Gemini key to
+  enable (defaults: `MODEL_PROVIDER=gemini`, `MODEL_ID=gemini-2.5-flash`). Off by default; the NL
+  intent text is sent to Google only when enabled. Nothing sensitive ever enters a shareable URL
+  (server-side call). Verify it's wired via `GET /metrics` → `model.enabled`; the key must be a
+  **Google AI Studio** key (aistudio.google.com), not a Vertex AI credential.
 - Demo payer OTP: `PAYER_AUTH_ENABLED=true`. Gate spam: `MERCHANT_AUTH_ENABLED=true`.
 - **Persistence:** in-memory by default. For durable storage later, add a store adapter (the store
   port makes it a data change, not a rewrite) or a paid host with a volume.

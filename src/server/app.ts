@@ -359,7 +359,12 @@ export function buildApp(deps: Deps): FastifyInstance {
   // Observability (M3) — liveness/readiness + metrics snapshot
   app.get("/healthz", async () => ({ status: "ok" }));
   app.get("/readyz", async () => ({ status: "ready" }));
-  app.get("/metrics", async () => deps.metrics?.snapshot() ?? {});
+  app.get("/metrics", async () => ({
+    ...(deps.metrics?.snapshot() ?? {}),
+    // Observability for the LLM fallback: whether a model is WIRED (i.e. a recognized key env
+    // var was picked up), and which one. Never exposes the key. `enabled:false` => no key seen.
+    model: deps.model ? { enabled: true, id: deps.model.id() } : { enabled: false },
+  }));
 
   return app;
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { GeminiModelClient } from "../src/parser/gemini-client";
 
 const ENDPOINT = "https://gemini.test";
@@ -51,9 +51,18 @@ describe("GeminiModelClient — happy path + request shape", () => {
 });
 
 describe("GeminiModelClient — fails SAFE (null) on every error path", () => {
-  it("non-2xx -> null", async () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {}); // silence + inspect the sanitized log
+  });
+  afterEach(() => warn.mockRestore());
+
+  it("non-2xx -> null, and logs a SANITIZED reason (status only, never the key/text)", async () => {
     const c = client(async () => new Response("upstream boom", { status: 500 }));
-    expect(await c.extract({ text: "x" })).toBeNull();
+    expect(await c.extract({ text: "secret intent" })).toBeNull();
+    expect(warn).toHaveBeenCalledWith("[gemini] extract failed: http_500");
+    expect(warn.mock.calls.flat().join(" ")).not.toContain(KEY);
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("secret intent");
   });
 
   it("network throw -> null", async () => {

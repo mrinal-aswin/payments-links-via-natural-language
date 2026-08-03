@@ -24,4 +24,5 @@ services:
       - key: FIELD_ENCRYPTION_KEY
         sync: false # REQUIRED. Render prompts for this at Blueprint creation. Generate: openssl rand -hex 32
       - key: MODEL_API_KEY
-        sync: false # OPTIONAL. Your Gemini key enables the LLM fallback; leave blank to stay rules-only.
+        sync: false # OPTIONAL. Your Gemini key enables the LLM fallback (GEMINI_API_KEY also works);
+        #             leave blank to stay rules-only. Verify via GET /metrics -> model.enabled.
