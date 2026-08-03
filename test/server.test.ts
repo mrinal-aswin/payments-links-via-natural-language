@@ -1,11 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { buildApp } from "../src/server/app";
 import { SqliteStore } from "../src/store/sqlite";
+import { MockProvider } from "../src/rail/provider";
 
 function mk() {
   const store = new SqliteStore(":memory:");
   let t = 1_000_000;
-  const app = buildApp({ store, publicBaseUrl: "https://pay.example.com", now: () => t });
+  const app = buildApp({ store, provider: new MockProvider(), publicBaseUrl: "https://pay.example.com", now: () => t });
   return { store, app, setNow: (n: number) => (t = n) };
 }
 
