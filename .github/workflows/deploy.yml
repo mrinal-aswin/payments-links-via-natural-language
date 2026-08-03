@@ -1,0 +1,23 @@
+name: Deploy
+
+# Deploys the mock-rail demo to Fly.io AFTER the CI gate passes on main, or on manual
+# dispatch. Needs a FLY_API_TOKEN repo secret. A failed deploy never affects the running
+# app (Fly health-check rollback). No real money — the live rail stays off (guard).
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    concurrency: deploy-main
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - run: flyctl deploy --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
