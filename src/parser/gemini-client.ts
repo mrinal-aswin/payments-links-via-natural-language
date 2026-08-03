@@ -15,7 +15,7 @@
 import type { ExtractionRequest, ExtractionResponse, ModelClient } from "./model-client";
 
 const GEMINI_HOST = "https://generativelanguage.googleapis.com";
-const DEFAULT_MODEL = "gemini-2.5-flash"; // stable flash tier; override with MODEL_ID
+const DEFAULT_MODEL = "gemini-flash-latest"; // auto-current alias (won't 404 on retirement); override with MODEL_ID
 const DEFAULT_TIMEOUT_MS = 8000;
 
 /**
