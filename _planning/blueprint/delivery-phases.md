@@ -90,6 +90,19 @@ fintech style, that consumes the existing API without weakening the security mod
 - Component tests (Vitest + Testing Library) + Playwright e2e for both flows; CI `web` job
 - Non-deployable practice build (mock rail), like every other phase
 
+## Phase 4 → Milestone M5 — UI re-theme (Stripe-inspired "Stripi")
+
+**Goal:** re-skin the M4 web UI to the Stripi design language (root
+[`DESIGN.md`](../../DESIGN.md), [ADR-0010](../decisions/0010-adopt-stripi-design-language.md)).
+A token + type change, not a re-architecture — flows, components, and API integration stay.
+
+- Token overhaul: indigo primary, deep-navy ink, cream/canvas surfaces, gradient-mesh
+  utility; Inter-300 + `ss01` global + `tnum` on money; pill buttons; sm-radius inputs
+- Apply across author + payer + dashboard; dark-navy app shell for payer/status frames;
+  featured-tier / dashboard-mockup navy panels; cream-band interlude
+- Accessibility re-check (indigo/navy contrast AA); update component tests + the mockup artifact
+- Non-deployable practice build, like every other phase
+
 ## Dependency notes
 
 - **Deployability is a Phase 2 concern**, not Phase 0: payer auth ([ADR-0001](../decisions/0001-payer-auth-none-mvp-non-deployable.md))
