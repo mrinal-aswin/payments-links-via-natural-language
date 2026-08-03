@@ -36,7 +36,7 @@ function Kit() {
   const toast = useToast();
   return (
     <div style={{ padding: "32px 0" }} className="stack">
-      <h2 style={{ fontSize: 22, fontWeight: 750 }}>Component kit</h2>
+      <h2 style={{ fontSize: 26, fontWeight: 300, letterSpacing: "-0.26px" }}>Component kit</h2>
       <Card className="stack">
         <div className="label" style={{ margin: 0 }}>Buttons</div>
         <div className="row" style={{ flexWrap: "wrap" }}>

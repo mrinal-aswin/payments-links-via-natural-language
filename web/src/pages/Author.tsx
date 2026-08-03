@@ -42,7 +42,7 @@ export default function Author() {
 
   return (
     <div style={{ padding: "36px 0", maxWidth: 560 }} className="stack">
-      <div><div className="eyebrow">New request</div><h1 style={{ fontSize: 32, fontWeight: 800, margin: "8px 0 0" }}>Describe it in plain words.</h1></div>
+      <div><div className="eyebrow">New request</div><h1 style={{ fontSize: 40, fontWeight: 300, letterSpacing: "-1px", margin: "8px 0 0" }}>Describe it in plain words.</h1></div>
 
       <Card className="stack">
         <TextArea label="Instruction" rows={3} value={text} onChange={(e) => setText(e.target.value)} aria-label="Payment instruction" />
