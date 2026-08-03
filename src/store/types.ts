@@ -63,6 +63,7 @@ export interface Store {
   tryBeginCollect(intentId: string, now: number): boolean;
   insertAttempt(a: AttemptRecord): { inserted: boolean; existing: AttemptRecord | null };
   getAttemptByKey(key: string): AttemptRecord | null;
+  getAttemptByProviderRef(providerRef: string): AttemptRecord | null;
   getLatestAttempt(intentId: string): AttemptRecord | null;
   updateAttempt(
     id: string,

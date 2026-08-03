@@ -10,6 +10,7 @@ import { TERMINAL_STATUSES } from "../domain/types";
 import type { Provider } from "../rail/provider";
 import type { PayerAuthenticator } from "../auth/payer-auth";
 import type { MerchantAuthenticator } from "../auth/merchant-auth";
+import { verifyWebhook } from "../rail/webhook";
 
 export interface Deps {
   store: Store;
@@ -18,6 +19,8 @@ export interface Deps {
   now?: () => number;
   payerAuth?: PayerAuthenticator; // ADR-0007; when set, :collect requires payer auth
   merchantAuth?: MerchantAuthenticator; // ADR-0008; when set, create requires merchant auth
+  railWebhookSecret?: string; // ADR-0009; when set, mounts the signed settlement webhook
+  auditBeforeCollect?: (rec: { intentId: string; idempotencyKey: string; amountMinor: number; currency: string; at: number }) => void;
 }
 
 /**
@@ -255,6 +258,18 @@ export function buildApp(deps: Deps): FastifyInstance {
       return { error: "already_collected" };
     }
 
+    // Audit-before-side-effect (M3): the audit record is written BEFORE dispatch. A failed
+    // audit write BLOCKS the collect — it never silently allows an unaudited collect.
+    if (deps.auditBeforeCollect) {
+      try {
+        deps.auditBeforeCollect({ intentId: intent.id, idempotencyKey: idemKey, amountMinor: intent.amountMinor, currency: intent.currency, at: ts });
+      } catch {
+        deps.store.updateAttempt(attempt.id, { status: "failed", resolvedAt: ts });
+        reply.code(503);
+        return { error: "audit_unavailable" };
+      }
+    }
+
     const snapshot = { id: intent.id, object: "payment_intent", status: "collecting", attempt: { id: attempt.id, status: "pending" } };
     try {
       const prov = await deps.provider.collect({
@@ -294,6 +309,37 @@ export function buildApp(deps: Deps): FastifyInstance {
     const fresh = deps.store.getIntentById(id)!;
     const a = deps.store.getLatestAttempt(id);
     return { id, object: "payment_intent", status: fresh.status, attempt: a ? { id: a.id, status: a.status } : null };
+  });
+
+  // 6) Rail settlement webhook (ADR-0009) — HMAC-signed, replay-safe reconciliation
+  app.post("/webhooks/rail", async (req, reply) => {
+    if (!deps.railWebhookSecret) {
+      reply.code(404);
+      return { object: "not_found" };
+    }
+    const body = req.body as { provider_ref?: string; status?: string; ts?: number } | undefined;
+    const sig = req.headers["x-signature"];
+    if (!body?.provider_ref || (body.status !== "succeeded" && body.status !== "failed") || typeof body.ts !== "number" || typeof sig !== "string") {
+      reply.code(400);
+      return { error: "invalid_request" };
+    }
+    const v = verifyWebhook(deps.railWebhookSecret, body.provider_ref, body.status, body.ts, sig, now());
+    if (!v.ok) {
+      reply.code(v.reason === "bad_signature" ? 401 : 400);
+      return { error: v.reason };
+    }
+    const attempt = deps.store.getAttemptByProviderRef(body.provider_ref);
+    if (!attempt) {
+      reply.code(404);
+      return { object: "not_found" };
+    }
+    if (attempt.status !== "pending") return { object: "already_resolved" }; // idempotent replay
+    deps.store.updateAttempt(attempt.id, { status: body.status, resolvedAt: now() });
+    const intent = deps.store.getIntentById(attempt.intentId);
+    if (intent && intent.status === "collecting") {
+      deps.store.setIntentStatus(attempt.intentId, body.status === "succeeded" ? "succeeded" : "failed", `webhook_${body.status}`, now());
+    }
+    return { object: "reconciled", status: body.status };
   });
 
   return app;

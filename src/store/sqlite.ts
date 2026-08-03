@@ -234,6 +234,13 @@ export class SqliteStore implements Store {
     return row ? this.mapAttempt(row) : null;
   }
 
+  getAttemptByProviderRef(providerRef: string): AttemptRecord | null {
+    const row = this.db
+      .prepare("SELECT * FROM collection_attempt WHERE provider_ref = ? ORDER BY initiated_at DESC LIMIT 1")
+      .get(providerRef) as AttemptRow | undefined;
+    return row ? this.mapAttempt(row) : null;
+  }
+
   getLatestAttempt(intentId: string): AttemptRecord | null {
     const row = this.db
       .prepare("SELECT * FROM collection_attempt WHERE intent_id = ? ORDER BY initiated_at DESC, id DESC LIMIT 1")
