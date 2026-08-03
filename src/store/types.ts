@@ -54,6 +54,7 @@ export interface CreateIntentInput {
 export interface Store {
   createIntentWithLink(input: CreateIntentInput): { intent: IntentRecord; link: LinkRecord };
   getIntentById(id: string): IntentRecord | null;
+  getLinkByIntentId(intentId: string): LinkRecord | null;
   resolveByToken(token: string): { intent: IntentRecord; link: LinkRecord } | null;
   /** Best-effort created -> link_opened on first resolve. */
   markLinkOpened(intentId: string, now: number): void;
