@@ -233,13 +233,20 @@ export class SqliteStore implements Store {
     return row ? this.mapAttempt(row) : null;
   }
 
+  getLatestAttempt(intentId: string): AttemptRecord | null {
+    const row = this.db
+      .prepare("SELECT * FROM collection_attempt WHERE intent_id = ? ORDER BY initiated_at DESC, id DESC LIMIT 1")
+      .get(intentId) as AttemptRow | undefined;
+    return row ? this.mapAttempt(row) : null;
+  }
+
   updateAttempt(
     id: string,
-    patch: { status: AttemptStatus; providerRef?: string; responseSnapshot?: string; resolvedAt: number },
+    patch: { status: AttemptStatus; providerRef?: string; responseSnapshot?: string; resolvedAt?: number },
   ): void {
     this.db.prepare(
-      "UPDATE collection_attempt SET status=?, provider_ref=?, response_snapshot=?, resolved_at=? WHERE id=?",
-    ).run(patch.status, patch.providerRef ?? null, patch.responseSnapshot ?? null, patch.resolvedAt, id);
+      "UPDATE collection_attempt SET status=?, provider_ref=COALESCE(?, provider_ref), response_snapshot=COALESCE(?, response_snapshot), resolved_at=COALESCE(?, resolved_at) WHERE id=?",
+    ).run(patch.status, patch.providerRef ?? null, patch.responseSnapshot ?? null, patch.resolvedAt ?? null, id);
   }
 
   setIntentStatus(intentId: string, to: IntentStatus, reason: string, now: number): void {

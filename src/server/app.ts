@@ -3,13 +3,16 @@ import type { Store } from "../store/types";
 import type { IntentStatus } from "../domain/types";
 import { validate, type RawChargeInput } from "../domain/validate";
 import { ValidationError } from "../domain/errors";
+import { createHash } from "node:crypto";
 import { termsHash } from "../parser/confirm";
-import { csprngToken, managementToken } from "../util/ids";
+import { csprngToken, managementToken, newId } from "../util/ids";
 import { TERMINAL_STATUSES } from "../domain/types";
+import type { Provider } from "../rail/provider";
 
 export interface Deps {
   store: Store;
   publicBaseUrl: string;
+  provider: Provider;
   now?: () => number;
 }
 
@@ -147,7 +150,101 @@ export function buildApp(deps: Deps): FastifyInstance {
     return { id, status: "revoked" };
   });
 
+  // 3) Trigger collect — payer, EXACTLY-ONCE, async request-to-pay
+  app.post("/v1/payment-intents/by-link/:token/collect", async (req, reply) => {
+    const { token } = req.params as { token: string };
+    const providedHash = (req.body as { confirm_terms_hash?: unknown } | undefined)?.confirm_terms_hash;
+    const ts = now();
+    const r = deps.store.resolveByToken(token);
+    if (unresolvable(r, ts)) {
+      reply.code(404);
+      return { object: "not_found" };
+    }
+    const { intent } = r!;
+    if (typeof providedHash !== "string") {
+      reply.code(400);
+      return { error: "invalid_request", message: "confirm_terms_hash required" };
+    }
+    if (providedHash !== intent.termsHash) {
+      reply.code(409);
+      return { error: "terms_changed" };
+    }
+
+    // Server-DERIVED idempotency key (client keys ignored). Layer 1: replay store.
+    const idemKey = deriveIdemKey(token, intent.termsHash);
+    const existing = deps.store.getAttemptByKey(idemKey);
+    if (existing) {
+      reply.code(202);
+      return JSON.parse(existing.responseSnapshot ?? "{}"); // replay; rail not re-hit
+    }
+
+    const attempt = {
+      id: newId("col"),
+      intentId: intent.id,
+      idempotencyKey: idemKey,
+      requestFingerprint: idemKey,
+      status: "pending" as const,
+      initiatedAt: ts,
+    };
+    const ins = deps.store.insertAttempt(attempt);
+    if (!ins.inserted) {
+      reply.code(202);
+      return JSON.parse(ins.existing?.responseSnapshot ?? "{}"); // concurrent duplicate -> replay
+    }
+
+    // Layer 2: atomic conditional transition. Zero rows advanced -> not collectable.
+    if (!deps.store.tryBeginCollect(intent.id, ts)) {
+      deps.store.updateAttempt(attempt.id, { status: "failed", resolvedAt: ts });
+      reply.code(409);
+      return { error: "already_collected" };
+    }
+
+    const snapshot = { id: intent.id, object: "payment_intent", status: "collecting", attempt: { id: attempt.id, status: "pending" } };
+    try {
+      const prov = await deps.provider.collect({
+        intentId: intent.id,
+        amountMinor: intent.amountMinor,
+        currency: intent.currency,
+        rail: intent.payeeRail,
+        idempotencyKey: idemKey,
+      });
+      deps.store.updateAttempt(attempt.id, { status: "pending", providerRef: prov.providerRef, responseSnapshot: JSON.stringify(snapshot) });
+    } catch {
+      // rail timeout -> stays pending, NEVER failed, NEVER auto-retried
+      deps.store.updateAttempt(attempt.id, { status: "pending", responseSnapshot: JSON.stringify(snapshot) });
+    }
+    reply.code(202);
+    return snapshot;
+  });
+
+  // 4) Status — POLL-FIRST; reconciles against the provider; never over-claims "paid"
+  app.get("/v1/payment-intents/:id", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const intent = deps.store.getIntentById(id);
+    if (!intent) {
+      reply.code(404);
+      return { object: "not_found" };
+    }
+    const attempt = deps.store.getLatestAttempt(id);
+    if (attempt && attempt.status === "pending" && attempt.providerRef) {
+      const s = deps.provider.status(attempt.providerRef);
+      if (s !== "pending") {
+        deps.store.updateAttempt(attempt.id, { status: s, resolvedAt: now() });
+        if (intent.status === "collecting") {
+          deps.store.setIntentStatus(id, s === "succeeded" ? "succeeded" : "failed", `rail_${s}`, now());
+        }
+      }
+    }
+    const fresh = deps.store.getIntentById(id)!;
+    const a = deps.store.getLatestAttempt(id);
+    return { id, object: "payment_intent", status: fresh.status, attempt: a ? { id: a.id, status: a.status } : null };
+  });
+
   return app;
+}
+
+function deriveIdemKey(token: string, thash: string): string {
+  return createHash("sha256").update(`${token}|${thash}`).digest("hex");
 }
 
 function bearer(req: FastifyRequest): string | null {
