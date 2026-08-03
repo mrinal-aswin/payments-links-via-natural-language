@@ -14,8 +14,9 @@ describe("createModelClient — provider factory (fail-safe)", () => {
     process.env = { ...saved };
   });
 
-  it("no MODEL_API_KEY (unset or empty) -> undefined (rules-only)", () => {
+  it("no MODEL_API_KEY / GEMINI_API_KEY (unset or empty) -> undefined (rules-only)", () => {
     delete process.env.MODEL_API_KEY;
+    delete process.env.GEMINI_API_KEY;
     expect(createModelClient()).toBeUndefined();
     process.env.MODEL_API_KEY = "";
     expect(createModelClient()).toBeUndefined();

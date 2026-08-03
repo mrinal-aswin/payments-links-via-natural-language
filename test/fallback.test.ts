@@ -70,10 +70,19 @@ describe("config guard for the model", () => {
   });
   it("model disabled when the key is empty or unset", () => {
     delete process.env.MODEL_API_KEY;
+    delete process.env.GEMINI_API_KEY;
     expect(modelEnabled()).toBe(false);
     process.env.MODEL_API_KEY = "";
     expect(modelEnabled()).toBe(false);
     process.env.MODEL_API_KEY = "sk-example";
+    expect(modelEnabled()).toBe(true);
+  });
+
+  it("accepts GEMINI_API_KEY as an alias for MODEL_API_KEY", () => {
+    delete process.env.MODEL_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    expect(modelEnabled()).toBe(false);
+    process.env.GEMINI_API_KEY = "gm-example";
     expect(modelEnabled()).toBe(true);
   });
 });

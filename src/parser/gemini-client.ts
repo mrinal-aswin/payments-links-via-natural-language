@@ -102,15 +102,27 @@ export class GeminiModelClient implements ModelClient {
         body: JSON.stringify(body),
         signal: ctrl.signal,
       });
-      if (!res.ok) return null; // non-2xx -> fail safe
-      const payload = await res.json(); // aborts if the body stalls past the timeout
-      return sanitize(extractJsonText(payload));
-    } catch {
-      return null; // network error, abort/timeout (headers OR body), or non-JSON body -> fail safe
+      if (!res.ok) return warnNull(`http_${res.status}`); // non-2xx -> fail safe
+      const out = sanitize(extractJsonText(await res.json())); // aborts if the body stalls past the timeout
+      return out === null ? warnNull("empty_or_unparseable_response") : out;
+    } catch (e) {
+      // network error, abort/timeout (headers OR body), or non-JSON body -> fail safe
+      return warnNull(e instanceof Error ? e.name : "network_error");
     } finally {
       clearTimeout(timer);
     }
   }
+}
+
+/**
+ * Log a SANITIZED failure reason and return null. The reason is only a class (HTTP status, error
+ * name) — NEVER the API key or the NL intent text — so it is safe in shared logs and makes the
+ * otherwise-silent fail-safe path diagnosable (403 key, 400 model, 429 quota, timeout, ...).
+ */
+function warnNull(reason: string): null {
+  // eslint-disable-next-line no-console
+  console.warn(`[gemini] extract failed: ${reason}`);
+  return null;
 }
 
 /** Pull `candidates[0].content.parts[*].text`, join, and JSON.parse; null on any miss. */

@@ -19,11 +19,12 @@ export function envStr(name: string, def: string): string {
 }
 
 /**
- * The model API key. `MODEL_API_KEY` is the single, provider-agnostic gate — put your
- * Gemini key here. Both empty-string and unset resolve to "" (the empty-vs-unset guard).
+ * The model API key. `MODEL_API_KEY` is the provider-agnostic gate; `GEMINI_API_KEY` is
+ * accepted as an alias because people naturally name the secret after the provider. Both
+ * empty-string and unset resolve to "" (the empty-vs-unset guard).
  */
 export function modelApiKey(): string {
-  return envStr("MODEL_API_KEY", "");
+  return envStr("MODEL_API_KEY", envStr("GEMINI_API_KEY", ""));
 }
 
 /**
