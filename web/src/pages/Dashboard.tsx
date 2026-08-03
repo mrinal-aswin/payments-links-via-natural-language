@@ -30,12 +30,12 @@ export default function Dashboard() {
 
   return (
     <div style={{ padding: "36px 0", maxWidth: 620 }} className="stack">
-      <h1 style={{ fontSize: 28, fontWeight: 800 }}>This session</h1>
+      <h1 style={{ fontSize: 32, fontWeight: 300, letterSpacing: "-0.64px" }}>This session</h1>
       {count === 0 && <Card className="center muted">No links yet — create one and it shows up here.</Card>}
       {session.intents.map((it) => (
         <Card key={it.id} style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div style={{ flex: 1, minWidth: 160 }}>
-            <div style={{ fontWeight: 700 }} className="tnum">{formatMinor(it.amountMinor, it.currency)}</div>
+            <div style={{ fontWeight: 400, fontSize: 16 }} className="tnum">{formatMinor(it.amountMinor, it.currency)}</div>
             <div className="mono muted" style={{ fontSize: 12 }}>{it.token.slice(0, 12)}…</div>
           </div>
           <StatusBadge status={it.status} />
