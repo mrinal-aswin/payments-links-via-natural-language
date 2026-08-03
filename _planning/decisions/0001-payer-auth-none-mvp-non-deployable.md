@@ -1,6 +1,10 @@
 # ADR-0001: No payer authentication in the MVP — MVP is non-deployable
 
-- **Status:** Accepted
+> **SUPERSEDED by [ADR-0007](0007-payer-auth-at-capture.md) (M3):** payer auth at capture is
+> now implemented behind a port (feature-flagged, default off). The deferral below is the
+> historical MVP rationale.
+
+- **Status:** Superseded by ADR-0007
 - **Date:** 2026-08-03
 - **Resolves:** Q1 (`../spec/07-open-questions.md#q1`)
 - **Deciders:** user, Claude

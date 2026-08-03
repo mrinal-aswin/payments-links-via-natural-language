@@ -48,6 +48,7 @@ export interface CreateIntentInput {
   termsHash: string;
   createdBy: string;
   now: number;
+  merchantId?: string; // 'anonymous' when not authenticated (ADR-0003/0008)
 }
 
 /** The store PORT — persistence is swappable; no raw SQL leaks past this boundary. */

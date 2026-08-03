@@ -1,6 +1,10 @@
 # ADR-0003: Anonymous link creation in the MVP
 
-- **Status:** Accepted
+> **SUPERSEDED by [ADR-0008](0008-authenticated-merchant-create.md) (M3):** authenticated
+> merchant create + velocity caps are now implemented behind a port (feature-flagged,
+> default off). The anonymous rationale below is the historical MVP choice.
+
+- **Status:** Superseded by ADR-0008
 - **Date:** 2026-08-03
 - **Resolves:** Q3 (`../spec/07-open-questions.md#q3`)
 - **Deciders:** user, Claude

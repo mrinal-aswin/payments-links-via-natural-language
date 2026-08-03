@@ -17,12 +17,15 @@ the "why" auditable and stops us re-litigating settled choices.
 
 | ADR | Title | Status | Resolves |
 |-----|-------|--------|----------|
-| [0001](0001-payer-auth-none-mvp-non-deployable.md) | No payer auth in MVP → MVP non-deployable | Accepted | Q1 |
+| [0001](0001-payer-auth-none-mvp-non-deployable.md) | No payer auth in MVP → MVP non-deployable | Superseded by ADR-0007 | Q1 |
 | [0002](0002-currency-aed-generic-rail.md) | Currency is AED; generic (non-UPI) payee handle | Accepted | Q2 |
-| [0003](0003-anonymous-create.md) | Anonymous link creation in the MVP | Accepted | Q3 |
+| [0003](0003-anonymous-create.md) | Anonymous link creation in the MVP | Superseded by ADR-0008 | Q3 |
 | [0004](0004-structured-input-mvp-nl-deferred.md) | Structured input for MVP; NL deferred | Superseded by ADR-0006 | Q8 |
 | [0005](0005-remaining-mvp-defaults.md) | Remaining MVP defaults (collect/amount/failure/lifecycle/PSP/tenancy) | Accepted | Q4, Q5, Q6, Q7, Q9, Q10 |
 | [0006](0006-rules-first-nl-parser-is-mvp.md) | Rules-first NL parser is the MVP front-end; LLM fallback deferred | Accepted | Q8 (supersedes ADR-0004) |
+| [0007](0007-payer-auth-at-capture.md) | Payer auth at capture (M3 deployability gate) | Accepted | supersedes ADR-0001 |
+| [0008](0008-authenticated-merchant-create.md) | Authenticated merchant create + velocity caps | Accepted | supersedes ADR-0003 |
+| [0009](0009-sandbox-real-rail.md) | Real rail behind a live flag + sandbox smoke gate | Accepted | M3 rail |
 
 _All 10 open questions resolved (2026-08-03). ADR-0006 re-sequences Q8: the deterministic
 rules NL parser is now the MVP front-end (Phase 0); only the LLM fallback stays deferred to
