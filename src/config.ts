@@ -76,16 +76,27 @@ export function assertMockRail(): void {
 }
 
 /**
+ * The public base URL that link URLs embed. Resolution order: an explicit PUBLIC_BASE_URL wins;
+ * else a platform-injected external URL (Render sets RENDER_EXTERNAL_URL to the full https URL),
+ * so a free-host deploy needs zero URL config and never has to predict its own subdomain; else
+ * the dev default.
+ */
+export function publicBaseUrl(): string {
+  return envStr("PUBLIC_BASE_URL", envStr("RENDER_EXTERNAL_URL", "https://pay.example.com"));
+}
+
+/**
  * Fail-safe config gate for a real deploy (NODE_ENV=production): refuse the dev encryption
- * key and require the public base URL (link URLs embed it). No-op in dev/tests.
+ * key and require a public base URL (link URLs embed it). No-op in dev/tests. A platform-provided
+ * RENDER_EXTERNAL_URL satisfies the base-URL requirement.
  */
 export function assertProdConfig(): void {
   if (envStr("NODE_ENV", "") !== "production") return;
   if (!/^[0-9a-fA-F]{64}$/.test(envStr("FIELD_ENCRYPTION_KEY", ""))) {
     throw new Error("FIELD_ENCRYPTION_KEY must be a real 64-hex key in production (the dev default is refused).");
   }
-  if (envStr("PUBLIC_BASE_URL", "") === "") {
-    throw new Error("PUBLIC_BASE_URL is required in production — link URLs embed it.");
+  if (envStr("PUBLIC_BASE_URL", "") === "" && envStr("RENDER_EXTERNAL_URL", "") === "") {
+    throw new Error("PUBLIC_BASE_URL is required in production — link URLs embed it (or let the platform set RENDER_EXTERNAL_URL).");
   }
 }
 
@@ -98,7 +109,7 @@ export interface AppConfig {
 export function loadConfig(): AppConfig {
   return {
     port: Number(envStr("PORT", "8787")),
-    publicBaseUrl: envStr("PUBLIC_BASE_URL", "https://pay.example.com"),
+    publicBaseUrl: publicBaseUrl(),
     liveRail: liveRailEnabled(),
   };
 }

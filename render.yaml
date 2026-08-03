@@ -1,0 +1,27 @@
+# Render Blueprint — FREE web service for the LABELED mock-rail demo (issue #88).
+#
+# Free tier: NO credit card. Sleeps after ~15 min idle (30-60s cold start). Ephemeral disk.
+# SQLite runs IN-MEMORY (DB_PATH=:memory:) — throwaway demo data that resets on restart, which
+# is fine: links are single-use with a 24h TTL. The live rail stays OFF by construction; no real
+# money moves. To deploy: Render dashboard -> New -> Blueprint -> connect this repo.
+services:
+  - type: web
+    name: collect-links-demo
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: oregon
+    healthCheckPath: /healthz
+    autoDeploy: true # redeploys on every push to the default branch
+    envVars:
+      # PUBLIC_BASE_URL is auto-derived from Render's RENDER_EXTERNAL_URL (see src/config.ts),
+      # so link URLs embed the correct host with zero manual wiring. Set PUBLIC_BASE_URL
+      # explicitly only when attaching a custom domain.
+      - key: DB_PATH
+        value: ":memory:" # filesystem-independent; proven by the test suite
+      - key: LIVE_RAIL_ENABLED
+        value: "false"
+      - key: FIELD_ENCRYPTION_KEY
+        sync: false # REQUIRED. Render prompts for this at Blueprint creation. Generate: openssl rand -hex 32
+      - key: MODEL_API_KEY
+        sync: false # OPTIONAL. Your Gemini key enables the LLM fallback; leave blank to stay rules-only.
