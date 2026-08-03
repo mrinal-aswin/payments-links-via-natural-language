@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Practice utility: turn a natural-language instruction into a shareable payment collect-link (non-deployable, mock rail).",
-  "engines": { "node": ">=22.5" },
+  "engines": {
+    "node": ">=22.5"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -14,6 +16,7 @@
     "cli": "tsx src/cli/index.ts"
   },
   "dependencies": {
+    "@fastify/static": "^10.1.2",
     "commander": "^12.1.0",
     "fastify": "^5.1.0",
     "zod": "^3.23.8"
