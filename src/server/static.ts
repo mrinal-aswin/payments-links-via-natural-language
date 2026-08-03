@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { FastifyInstance } from "fastify";
 
 const API_PREFIXES = ["/v1", "/parse", "/webhooks", "/healthz", "/readyz", "/metrics"];
@@ -12,11 +12,12 @@ const API_PREFIXES = ["/v1", "/parse", "/webhooks", "/healthz", "/readyz", "/met
  * carries no sensitive data (details load via POST /details on a gesture).
  */
 export async function attachStatic(app: FastifyInstance, distDir: string): Promise<void> {
-  const indexPath = join(distDir, "index.html");
+  const root = resolve(distDir); // @fastify/static requires an ABSOLUTE root (a relative WEB_DIST would throw)
+  const indexPath = join(root, "index.html");
   if (!existsSync(indexPath)) return; // no build present -> API-only
   const indexHtml = readFileSync(indexPath, "utf8");
   const fastifyStatic = (await import("@fastify/static")).default;
-  await app.register(fastifyStatic, { root: distDir, wildcard: false, index: false });
+  await app.register(fastifyStatic, { root, wildcard: false, index: false });
 
   app.setNotFoundHandler((req, reply) => {
     const url = req.url.split("?")[0];
