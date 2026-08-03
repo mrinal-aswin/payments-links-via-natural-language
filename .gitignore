@@ -24,3 +24,11 @@ venv/
 # Local scratch
 scratch/
 tmp/
+
+# Databases (practice store is a local SQLite file) / coverage / logs
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+coverage/
+*.log
