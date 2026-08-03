@@ -41,9 +41,13 @@ export function modelProvider(): string {
   return envStr("MODEL_PROVIDER", "gemini").trim().toLowerCase();
 }
 
-/** Model id sent in the provider request. Defaults to a stable Gemini flash model. */
+/**
+ * Model id sent in the provider request. Defaults to `gemini-flash-latest` — the auto-updating
+ * alias that always resolves to a current flash model, so the default can't 404 when a pinned
+ * version is retired (as gemini-2.5-flash-lite was). Override with MODEL_ID for a pinned version.
+ */
 export function modelId(): string {
-  return envStr("MODEL_ID", "gemini-2.5-flash");
+  return envStr("MODEL_ID", "gemini-flash-latest");
 }
 
 export const NON_DEPLOYABLE_BANNER = [
