@@ -8,12 +8,16 @@ import { termsHash } from "../parser/confirm";
 import { csprngToken, managementToken, newId } from "../util/ids";
 import { TERMINAL_STATUSES } from "../domain/types";
 import type { Provider } from "../rail/provider";
+import type { PayerAuthenticator } from "../auth/payer-auth";
+import type { MerchantAuthenticator } from "../auth/merchant-auth";
 
 export interface Deps {
   store: Store;
   publicBaseUrl: string;
   provider: Provider;
   now?: () => number;
+  payerAuth?: PayerAuthenticator; // ADR-0007; when set, :collect requires payer auth
+  merchantAuth?: MerchantAuthenticator; // ADR-0008; when set, create requires merchant auth
 }
 
 /**
@@ -57,6 +61,21 @@ export function buildApp(deps: Deps): FastifyInstance {
       }
       throw e;
     }
+    // Authenticated create (ADR-0008) — only when merchantAuth is wired; else anonymous
+    let merchantId = "anonymous";
+    if (deps.merchantAuth) {
+      const key = bearer(req);
+      const m = key ? deps.merchantAuth.authenticate(key) : null;
+      if (!m) {
+        reply.code(401);
+        return { error: "unauthorized" };
+      }
+      if (!deps.merchantAuth.allow(m)) {
+        reply.code(429);
+        return { error: "rate_limited" };
+      }
+      merchantId = m;
+    }
     const token = csprngToken();
     const mgmt = managementToken();
     const ts = now();
@@ -67,6 +86,7 @@ export function buildApp(deps: Deps): FastifyInstance {
       termsHash: termsHash(charge),
       createdBy: req.ip || "anon",
       now: ts,
+      merchantId,
     });
     const resp = {
       id: intent.id,
@@ -150,6 +170,34 @@ export function buildApp(deps: Deps): FastifyInstance {
     return { id, status: "revoked" };
   });
 
+  // 3a) Payer auth (ADR-0007) — feature-flagged; only mounted behaviour when payerAuth is wired
+  app.post("/v1/payment-intents/by-link/:token/auth/start", async (req, reply) => {
+    const { token } = req.params as { token: string };
+    if (!deps.payerAuth) {
+      reply.code(404);
+      return { object: "not_found" };
+    }
+    const r = deps.store.resolveByToken(token);
+    if (unresolvable(r, now())) {
+      reply.code(404);
+      return { object: "not_found" };
+    }
+    return deps.payerAuth.start(token);
+  });
+  app.post("/v1/payment-intents/by-link/:token/auth/verify", async (req, reply) => {
+    if (!deps.payerAuth) {
+      reply.code(404);
+      return { object: "not_found" };
+    }
+    const body = req.body as { challenge_id?: string; code?: string } | undefined;
+    const out = body?.challenge_id && body?.code ? deps.payerAuth.verify(body.challenge_id, body.code) : null;
+    if (!out) {
+      reply.code(401);
+      return { error: "unauthorized" };
+    }
+    return { session: out.session };
+  });
+
   // 3) Trigger collect — payer, EXACTLY-ONCE, async request-to-pay
   app.post("/v1/payment-intents/by-link/:token/collect", async (req, reply) => {
     const { token } = req.params as { token: string };
@@ -168,6 +216,14 @@ export function buildApp(deps: Deps): FastifyInstance {
     if (providedHash !== intent.termsHash) {
       reply.code(409);
       return { error: "terms_changed" };
+    }
+    // Payer authentication at capture (ADR-0007) — only when enabled
+    if (deps.payerAuth) {
+      const session = req.headers["x-payer-auth"];
+      if (typeof session !== "string" || !deps.payerAuth.verifySession(session, token)) {
+        reply.code(401);
+        return { error: "unauthorized" };
+      }
     }
 
     // Server-DERIVED idempotency key (client keys ignored). Layer 1: replay store.

@@ -118,9 +118,10 @@ export class SqliteStore implements Store {
       `INSERT INTO payment_intent
        (id, merchant_id, amount_minor, currency, payee_rail, payee_value_norm, payee_value_raw,
         payee_name, purpose, payee_blind_index, status, terms_hash, schema_version, expires_at, created_by, created_at)
-       VALUES (?, 'anonymous', ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?, 1, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?, 1, ?, ?, ?)`,
     ).run(
       id,
+      input.merchantId ?? "anonymous",
       charge.amountMinor,
       charge.currency,
       charge.payee.rail,
