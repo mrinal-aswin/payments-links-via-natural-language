@@ -61,6 +61,7 @@ export class GeminiModelClient implements ModelClient {
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly host: string;
+  private last: string | null = null;
 
   constructor(opts: GeminiOptions) {
     this.apiKey = opts.apiKey;
@@ -72,6 +73,19 @@ export class GeminiModelClient implements ModelClient {
 
   id(): string {
     return `gemini:${this.model}`;
+  }
+
+  /** Last sanitized failure reason (HTTP status + truncated provider message), null if healthy. */
+  lastError(): string | null {
+    return this.last;
+  }
+
+  /** Record a SANITIZED failure reason, log it, and return null. Never the key or the NL text. */
+  private fail(reason: string): null {
+    this.last = reason;
+    // eslint-disable-next-line no-console
+    console.warn(`[gemini] extract failed: ${reason}`);
+    return null;
   }
 
   async extract(req: ExtractionRequest): Promise<ExtractionResponse | null> {
@@ -102,27 +116,23 @@ export class GeminiModelClient implements ModelClient {
         body: JSON.stringify(body),
         signal: ctrl.signal,
       });
-      if (!res.ok) return warnNull(`http_${res.status}`); // non-2xx -> fail safe
+      if (!res.ok) {
+        // Capture the provider's error message (Google's text about the request/key/model — never
+        // echoes the NL input) so the exact cause is diagnosable. Truncated + whitespace-collapsed.
+        const detail = await res.text().catch(() => "");
+        return this.fail(`http_${res.status} ${detail.replace(/\s+/g, " ").trim()}`.slice(0, 300));
+      }
       const out = sanitize(extractJsonText(await res.json())); // aborts if the body stalls past the timeout
-      return out === null ? warnNull("empty_or_unparseable_response") : out;
+      if (out === null) return this.fail("empty_or_unparseable_response");
+      this.last = null; // a healthy call clears the last error
+      return out;
     } catch (e) {
       // network error, abort/timeout (headers OR body), or non-JSON body -> fail safe
-      return warnNull(e instanceof Error ? e.name : "network_error");
+      return this.fail(e instanceof Error ? e.name : "network_error");
     } finally {
       clearTimeout(timer);
     }
   }
-}
-
-/**
- * Log a SANITIZED failure reason and return null. The reason is only a class (HTTP status, error
- * name) — NEVER the API key or the NL intent text — so it is safe in shared logs and makes the
- * otherwise-silent fail-safe path diagnosable (403 key, 400 model, 429 quota, timeout, ...).
- */
-function warnNull(reason: string): null {
-  // eslint-disable-next-line no-console
-  console.warn(`[gemini] extract failed: ${reason}`);
-  return null;
 }
 
 /** Pull `candidates[0].content.parts[*].text`, join, and JSON.parse; null on any miss. */

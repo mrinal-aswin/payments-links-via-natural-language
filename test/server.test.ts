@@ -134,7 +134,7 @@ describe("HTTP: /metrics exposes LLM model status (deploy observability)", () =>
     const store = new SqliteStore(":memory:");
     const app = buildApp({ store, provider: new MockProvider(), publicBaseUrl: "https://pay.example.com", model: new StubModelClient(null, "gemini:gemini-2.5-flash") });
     const j = (await app.inject({ method: "GET", url: "/metrics" })).json();
-    expect(j.model).toEqual({ enabled: true, id: "gemini:gemini-2.5-flash" });
+    expect(j.model).toEqual({ enabled: true, id: "gemini:gemini-2.5-flash", lastError: null });
     await app.close();
   });
 
