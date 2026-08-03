@@ -5,6 +5,7 @@ import { validate, type RawChargeInput } from "../domain/validate";
 import { ValidationError } from "../domain/errors";
 import { createHash } from "node:crypto";
 import { termsHash } from "../parser/confirm";
+import { parse } from "../parser/parser";
 import { csprngToken, managementToken, newId } from "../util/ids";
 import { TERMINAL_STATUSES } from "../domain/types";
 import type { Provider } from "../rail/provider";
@@ -47,6 +48,12 @@ export function buildApp(deps: Deps): FastifyInstance {
     if (r.link.expiresAt < ts) return true;
     return r.intent.status === "canceled" || r.intent.status === "expired";
   }
+
+  // 0) Parse an NL instruction (for the web client) — pure, no side effect
+  app.post("/parse", async (req) => {
+    const text = (req.body as { text?: string } | undefined)?.text ?? "";
+    return parse(text);
+  });
 
   // 1) Create payment intent — ANONYMOUS (no Authorization)
   app.post("/v1/payment-intents", async (req, reply) => {
