@@ -2,6 +2,7 @@ import { Routes, Route, NavLink } from "react-router-dom";
 import { ThemeToggle } from "./theme";
 import Author from "./pages/Author";
 import Dashboard from "./pages/Dashboard";
+import Payer from "./pages/Payer";
 import { Button, StatusBadge, FlagChip, AmountDisplay, CopyField, Card, useToast } from "./ui";
 
 const navStyle = ({ isActive }: { isActive: boolean }) => ({
@@ -65,6 +66,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Author />} />
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/i/:token" element={<Payer />} />
           <Route path="/kit" element={<Kit />} />
         </Routes>
       </div>
