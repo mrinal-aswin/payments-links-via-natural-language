@@ -25,6 +25,7 @@ describe("GeminiModelClient — happy path + request shape", () => {
     const c = client(okFetch({ amountMinor: 50000, alias: "ranjit@upi", name: "Ranjith", purpose: "design" }));
     const r = await c.extract({ text: "collect from ranjith to ranjit@upi for design" });
     expect(r).toEqual({ amountMinor: 50000, alias: "ranjit@upi", name: "Ranjith", purpose: "design" });
+    expect(c.lastError()).toBeNull(); // a healthy call leaves no error
   });
 
   it("hits the native generateContent endpoint and carries the key in the HEADER, never the URL", async () => {
@@ -57,12 +58,15 @@ describe("GeminiModelClient — fails SAFE (null) on every error path", () => {
   });
   afterEach(() => warn.mockRestore());
 
-  it("non-2xx -> null, and logs a SANITIZED reason (status only, never the key/text)", async () => {
-    const c = client(async () => new Response("upstream boom", { status: 500 }));
+  it("non-2xx -> null; logs + exposes a SANITIZED reason with the provider message, never the key/text", async () => {
+    const c = client(async () => new Response('{"error":{"message":"API key not valid"}}', { status: 400 }));
     expect(await c.extract({ text: "secret intent" })).toBeNull();
-    expect(warn).toHaveBeenCalledWith("[gemini] extract failed: http_500");
-    expect(warn.mock.calls.flat().join(" ")).not.toContain(KEY);
-    expect(warn.mock.calls.flat().join(" ")).not.toContain("secret intent");
+    const logged = warn.mock.calls.flat().join(" ");
+    expect(logged).toContain("http_400");
+    expect(logged).toContain("API key not valid"); // provider message captured for diagnosis
+    expect(logged).not.toContain(KEY);
+    expect(logged).not.toContain("secret intent");
+    expect(c.lastError()).toContain("http_400"); // exposed via /metrics
   });
 
   it("network throw -> null", async () => {

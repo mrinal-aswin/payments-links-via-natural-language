@@ -361,9 +361,12 @@ export function buildApp(deps: Deps): FastifyInstance {
   app.get("/readyz", async () => ({ status: "ready" }));
   app.get("/metrics", async () => ({
     ...(deps.metrics?.snapshot() ?? {}),
-    // Observability for the LLM fallback: whether a model is WIRED (i.e. a recognized key env
-    // var was picked up), and which one. Never exposes the key. `enabled:false` => no key seen.
-    model: deps.model ? { enabled: true, id: deps.model.id() } : { enabled: false },
+    // Observability for the LLM fallback: whether a model is WIRED (a recognized key env var was
+    // picked up), which one, and the last SANITIZED call failure (null if healthy/none). Never the
+    // key. `enabled:false` => no key seen; `enabled:true` + a lastError => the call itself failed.
+    model: deps.model
+      ? { enabled: true, id: deps.model.id(), lastError: deps.model.lastError?.() ?? null }
+      : { enabled: false },
   }));
 
   return app;

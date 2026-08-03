@@ -19,6 +19,8 @@ export interface ExtractionResponse {
 export interface ModelClient {
   id(): string;
   extract(req: ExtractionRequest): Promise<ExtractionResponse | null>;
+  /** Optional: the last SANITIZED failure reason for observability (never the key/text); null if healthy. */
+  lastError?(): string | null;
 }
 
 /**
