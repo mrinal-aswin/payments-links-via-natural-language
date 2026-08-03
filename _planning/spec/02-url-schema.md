@@ -103,6 +103,12 @@ Currency is **AED**; `ranjit@upi` is treated as an **opaque payee alias string**
 not a rail-specific handle. `AED 500 → amount_minor = 50000` (fils, ISO-4217
 exponent 2, from `currency_metadata`).
 
+0. **Parse & confirm** — the instruction is a **natural-language sentence** parsed by
+   the deterministic rules-first parser into the typed `ChargeRequest`, then shown on
+   the **mandatory re-validate & confirm** screen before anything is minted
+   ([ADR-0006](../decisions/0006-rules-first-nl-parser-is-mvp.md), supersedes ADR-0004).
+   No parsed instruction auto-mints a link; there is **no LLM** in the MVP — only the
+   LLM fallback is deferred.
 1. **Create** — anonymous (no merchant auth, **no `Authorization: Bearer`**;
    per-IP rate-limited and amount-capped per
    [ADR-0003](../decisions/0003-anonymous-create.md)). Stores an immutable row

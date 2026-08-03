@@ -1,6 +1,11 @@
 # ADR-0004: Structured args/JSON input for the MVP; natural language deferred
 
-- **Status:** Accepted (with a flagged tension — see below)
+> **SUPERSEDED by [ADR-0006](0006-rules-first-nl-parser-is-mvp.md) (2026-08-03).** The
+> rules-first deterministic NL parser is now the MVP front-end; only the **LLM fallback**
+> stays deferred. The flagged tension below is thereby resolved. Body retained as the
+> audit trail — do not edit.
+
+- **Status:** Superseded by ADR-0006
 - **Date:** 2026-08-03
 - **Resolves:** Q8 (`../spec/07-open-questions.md#q8`)
 - **Deciders:** user, Claude

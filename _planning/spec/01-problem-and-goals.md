@@ -11,12 +11,12 @@ practice builds toward is that bridge — natural-language instruction → a saf
 shareable collect link → an exactly-once collect side-effect on an assumed
 backend.
 
-Natural language is the product **goal**, but it is **not** what the MVP ships.
-Per [ADR-0004](../decisions/0004-structured-input-mvp-nl-deferred.md) the MVP
-takes **structured args/JSON only** and defers NL parsing (rules-first, then LLM)
-behind the *same* `Parser.parse(input)` interface. The MVP therefore proves the
-safe payment-intent → link → collect core deterministically, and NL lands later
-as a front-end that produces the same parsed instruction — sequencing, not a
+Natural language **is** what the MVP ships — parsed by a **deterministic
+rules-first parser** behind the *same* `Parser.parse(input)` interface
+([ADR-0006](../decisions/0006-rules-first-nl-parser-is-mvp.md), superseding
+ADR-0004). Only the **LLM fallback** is deferred to a later phase behind the same
+call. The MVP therefore proves the safe payment-intent → link → collect core
+deterministically **and** does the headline NL thing via rules — sequencing, not a
 redesign.
 
 This is a **practice project, and the MVP is explicitly non-deployable.** Per
@@ -33,24 +33,25 @@ a stub*, so a future production build is an extension rather than a rewrite.
 
 | Actor | Does | Trust context |
 |-------|------|---------------|
-| **Merchant / requester** | Creates the intent + link from structured input, may revoke via a one-time `management_token` | **Anonymous** — no auth to mint a link ([ADR-0003](../decisions/0003-anonymous-create.md)); `merchant_id` is a nullable/`anonymous` seam. Identity-free abuse controls apply (per-IP rate limit, amount caps, uniform-404 token hygiene) |
+| **Merchant / requester** | Creates the intent + link from a **natural-language instruction** (deterministic rules parse) + mandatory confirm, may revoke via a one-time `management_token` | **Anonymous** — no auth to mint a link ([ADR-0003](../decisions/0003-anonymous-create.md)); `merchant_id` is a nullable/`anonymous` seam. Identity-free abuse controls apply (per-IP rate limit, amount caps, uniform-404 token hygiene) |
 | **Payer** | Opens the link, reviews frozen terms, confirms (POST) | **Proof-of-identity: NONE in the MVP** — authorized by link possession + explicit confirmation only. This missing control is *why* the MVP is non-deployable ([ADR-0001](../decisions/0001-payer-auth-none-mvp-non-deployable.md)); real payer auth is the production gate |
 | **Preview/safe-link bots** | Auto-fetch shared links to build previews | Untrusted; must learn nothing and trigger nothing (leak-proof unauthenticated GET) |
 | **Assumed backend + rail** | Stores intents, resolves tokens, triggers the collect | Single-tenant. Rail **fully mocked** behind a Provider port — one generic assumed AED collect rail (`GENERIC_AED`), [ADR-0002](../decisions/0002-currency-aed-generic-rail.md) / [ADR-0005](../decisions/0005-remaining-mvp-defaults.md) |
 
 ## Goals
 
-1. **One demoable vertical slice per phase** (walking skeleton): structured input
-   → parse → validate → store → link → resolve → **mock collect**, end-to-end.
-2. **Structured core first, NL next behind one interface** — the single entry
-   point is `Parser.parse(input)`. The MVP implements structured parsing; a later
-   phase adds NL (rules → LLM) behind that same call without touching callers
-   ([ADR-0004](../decisions/0004-structured-input-mvp-nl-deferred.md)).
+1. **One demoable vertical slice per phase** (walking skeleton): natural-language
+   input → parse → validate → store → link → resolve → **mock collect**, end-to-end.
+2. **Deterministic NL in the MVP, LLM fallback next, behind one interface** — the
+   single entry point is `Parser.parse(input)`. The MVP implements the
+   **rules-first NL parser**; a later phase adds the **LLM fallback** behind that
+   same call without touching callers
+   ([ADR-0006](../decisions/0006-rules-first-nl-parser-is-mvp.md)).
 3. **Zero-cost, deterministic testability** — the rail sits behind an injectable
    Provider port, so the whole pipeline is tested at zero real charges against a
    mock. The model seam exists but is **dormant** in Phase 0 (no LLM, no
-   `ModelClient` wiring); the stub-the-model discipline activates only in the NL
-   phase.
+   `ModelClient` wiring); the deterministic rules parser carries Phase 0 and the
+   stub-the-model discipline activates only in the LLM-fallback phase.
 4. **Honest security while mocked** — the money path meets the full
    *mechanism-level* safety bar (opaque token, leak-proof page, exactly-once
    collect, frozen terms, uniform 404) even though the rail is a stub. The one
@@ -65,8 +66,8 @@ a stub*, so a future production build is an extension rather than a rewrite.
 
 ## Success criteria (Definition of Done for the MVP)
 
-A feature here is done only when it is: implemented, **tested** (the structured
-parser/validator tested deterministically; the collect tested against a local
+A feature here is done only when it is: implemented, **tested** (the rules NL
+parser + validator tested deterministically; the collect tested against a local
 mock Provider), observable (structured logs correlated by intent/attempt id;
 state transitions recorded), documented (spec/ADR updated), and safe (the money
 path holds the full mechanism-level bar even mocked). See the
@@ -86,9 +87,9 @@ non-goal has a designed-in seam so pulling it forward later is not a rewrite.
 decision, each with the seam already in place to bring it forward without a
 redesign:
 
-- **Natural-language input** — deferred behind the same `Parser.parse(input)`
-  interface; NL remains the product goal
-  ([ADR-0004](../decisions/0004-structured-input-mvp-nl-deferred.md)).
+- **LLM-based NL extraction (the LLM fallback)** — deferred behind the same
+  `Parser.parse(input)` interface; the MVP ships the deterministic rules NL parser
+  ([ADR-0006](../decisions/0006-rules-first-nl-parser-is-mvp.md)).
 - **Payer authentication** — deferred; its absence is the reason the MVP is
   non-deployable
   ([ADR-0001](../decisions/0001-payer-auth-none-mvp-non-deployable.md)).

@@ -27,13 +27,12 @@ as the first thin client.
 
 ## Components (the seams that make everything testable + swappable)
 
-- **parser** — pure, deterministic, no I/O. In the MVP it parses **structured
-  input** (args/JSON) → validated `ChargeRequest`/`PaymentIntent`. Natural language
-  is a **later phase** behind the *same* `Parser.parse()` seam: rules-first, then
-  the LLM behind an injectable `ModelClient` port, always re-run through the same
-  validator (rules propose, validators dispose). No `ModelClient` wiring in Phase 0.
-  When NL lands, its input is treated as **data** (amount caps + allowlists blunt
-  injection).
+- **parser** — pure, deterministic, no I/O. In the MVP it parses **natural-language
+  input** via a **deterministic rules-first** extractor → validated
+  `ChargeRequest`/`PaymentIntent`. The **LLM fallback** is a later phase behind an
+  injectable `ModelClient` port, always re-run through the same validator (rules
+  propose, validators dispose). No `ModelClient` wiring in Phase 0. NL input is
+  treated as **data** from Phase 0 (amount caps + allowlists blunt injection).
 - **validation** — one pure module, single source of truth, consumed identically
   by both parser paths; mirrors the rail's schema.
 - **intent store** — a repository **port** (SQLite for practice → Neon Postgres to
@@ -53,10 +52,10 @@ as the first thin client.
 
 ## Request / data flow for the example input
 
-1. **CLI author** → `parse()` on **structured input** → `ChargeRequest`;
-   `validate()` runs (amount>0, currency admissible for the rail, permissive alias
-   pattern). **Mandatory confirmation:** dry-run prints the parsed request;
-   `--confirm` required to create.
+1. **CLI author** → `parse()` on the **natural-language instruction** (deterministic
+   rules extraction) → `ChargeRequest`; `validate()` runs (amount>0, currency
+   admissible for the rail, permissive alias pattern). **Mandatory confirmation:**
+   dry-run prints the parsed request; `--confirm` required to create.
 2. **POST /v1/payment-intents** (**anonymous** + `Idempotency-Key`) → immutable
    row, ≥128-bit CSPRNG token; returns the shareable URL + a one-time
    `management_token` — *zero sensitive data in the URL*.

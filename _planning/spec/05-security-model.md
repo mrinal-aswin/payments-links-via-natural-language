@@ -59,6 +59,14 @@ above; the rest ship now because they are cheap and keep the mechanism honest.
 
 ## MVP baseline controls (all non-negotiable)
 
+> **NL input is parsed by a deterministic rules parser in the MVP**
+> ([ADR-0006](../decisions/0006-rules-first-nl-parser-is-mvp.md)) and is treated as
+> **data**: amount caps + currency/alias-shape allowlist + control/delimiter
+> stripping apply **from Phase 0** (field-injection defense — the Hand-off row
+> below is the load-bearing control, now also covering rules-extracted NL fields).
+> There is **no LLM**, so there is **no prompt-injection surface yet**; that risk
+> arrives only with the Phase 1 LLM fallback.
+
 | Area | Control |
 |------|---------|
 | Token | ≥128-bit CSPRNG, URL-safe; **uniform generic 404** for invalid/expired/revoked/missing (no differential oracle); rate-limit + alert on resolve failures |

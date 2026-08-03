@@ -146,10 +146,10 @@ claim it's enforced on *payment* for P2P where no callback exists (see Q4).
 ---
 
 ## Q8 — Parser input for the MVP [P1]
-> **RESOLVED → [ADR-0004](../decisions/0004-structured-input-mvp-nl-deferred.md):
-> Structured args/JSON only for the MVP; NL deferred behind the same `Parser`
-> interface.** Note: Tension flagged: the MVP does not do the headline NL thing — NL
-> remains the goal and lands in a later phase. Flip by superseding the ADR.
+> **RESOLVED → ADR-0004, then SUPERSEDED by
+> [ADR-0006](../decisions/0006-rules-first-nl-parser-is-mvp.md): the rules-first
+> deterministic NL parser IS the MVP front-end; only the LLM fallback is deferred.**
+> The flagged tension is resolved — the MVP now does the headline NL thing via rules.
 
 **Structured JSON / CLI args, or natural language (LLM) from day one?**
 
@@ -191,9 +191,9 @@ and cheap now. Defer only the multi-tenant control plane.
 ## Resolution status
 
 - **Resolved (2026-08-03):** Q1 → ADR-0001, Q2 → ADR-0002, Q3 → ADR-0003,
-  Q8 → ADR-0004. Net effect: a **non-deployable practice build**, single-currency
-  **AED** over a generic rail, **anonymous** create, **structured input** (NL
-  deferred).
+  Q8 → ADR-0004 (superseded by ADR-0006). Net effect: a **non-deployable practice
+  build**, single-currency **AED** over a generic rail, **anonymous** create,
+  **rules-first NL input** (LLM fallback deferred).
 - **Still open:** Q4 (sync vs async collect), Q5 (failed terminal?), Q6 (amount
   model), Q7 (link lifecycle + how an anonymous creator revokes), Q9 (PSP — mocked),
   Q10 (tenancy/compliance — trivially single-tenant given anonymous create).

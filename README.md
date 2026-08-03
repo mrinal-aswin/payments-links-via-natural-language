@@ -1,4 +1,4 @@
-# nomod-practice-1 — Payment Collect-Link Utility (NL is the goal)
+# payments-links-via-natural-language — Payment Collect-Link Utility (NL is the MVP)
 
 > **First thing, on every fresh clone/machine — enable the guardrail:**
 > ```bash
@@ -13,28 +13,35 @@
 > Provider port. The live-rail feature flag defaults **OFF** and must not be
 > flipped until payer auth exists. No real money moves.
 
-A utility that turns an instruction to collect money into a shareable **payment
-collect link**. The MVP takes **structured input** (args / JSON) only; accepting
-**natural language** is the product **goal**, deferred to a later phase behind the
-same `Parser.parse(input)` interface ([ADR-0004](_planning/decisions/0004-structured-input-mvp-nl-deferred.md)).
+A utility that turns a **natural-language instruction** to collect money into a
+shareable **payment collect link**. The MVP parses NL with a **deterministic
+rules-first parser** behind a mandatory human confirm gate
+([ADR-0006](_planning/decisions/0006-rules-first-nl-parser-is-mvp.md), which
+supersedes ADR-0004); only the **LLM fallback** is deferred to a later phase behind
+the same `Parser.parse(input)` interface.
 
 ```
-Input (MVP — structured):
-  { "amount": "AED 500", "payee_alias": "ranjit@wallet", "note": "design work" }
+Input (MVP — natural language, parsed by deterministic rules):
+  "Collect AED 500 from ranjith, whose Id is ranjit@upi for design works"
 
-  "AED 500" is stored as integer minor units: amount_minor = 50000 fils
-  (ISO-4217 exponent 2). "ranjit@wallet" is an opaque alias STRING — a generic
-  payee identifier, not a rail-specific address.
+  -> parsed to a typed ChargeRequest, then shown on a MANDATORY confirmation
+     screen before anything is minted:
+  { amount_minor: 50000,           # "AED 500" as integer fils (ISO-4217 exponent 2)
+    currency: "AED",
+    payee: { rail: "GENERIC_AED", alias: "ranjit@upi", name: "Ranjith" },
+    purpose: "design works" }
+  "ranjit@upi" is an opaque alias STRING — a generic payee identifier, not a
+  rail-specific address.
 
 Output:
   a single-use, shareable collect link. Opening it renders a read-only
   confirmation page; confirming POSTs a request-to-pay against the MOCKED
   AED collect rail (GENERIC_AED), and returns "pending" — never "paid".
 
-Goal (later phase — ADR-0004):
-  the same interface accepts natural language, e.g.
-  "Collect AED 500 from ranjit (alias ranjit@wallet) for design work",
-  parsed rules-first then LLM, behind the same Parser.parse(input) seam.
+Deferred (later phase — ADR-0006):
+  an LLM FALLBACK behind the same Parser.parse(input) seam, invoked only on
+  escalation and always re-validated; the deterministic rules parser above is
+  what ships in the MVP.
 ```
 
 This is a **practice project**: the backend server and the URL schema are
@@ -42,15 +49,20 @@ designed/assumed here rather than integrated against a real payment rail.
 
 ## Status
 
-**Decided.** All ten open questions are resolved. The
-[ADRs](_planning/decisions/) (0001–0005) are the **source of truth**; the spec
-and blueprint have been propagated to match.
+**Planning complete; implementation in progress.** All ten open questions are
+resolved; the [ADRs](_planning/decisions/) (0001–0006) are the **source of truth**
+(ADR-0006 supersedes ADR-0004 — the rules-first NL parser is the MVP front-end).
+Spec + blueprint propagated to match.
+
+**Delivery:** GitHub Project [**#4**](https://github.com/users/mrinal-aswin/projects/4)
+is seeded with **33 issues** across milestones **M1/M2/M3**; all **18 M1 (Walking
+Skeleton)** issues start **Ready**, M2/M3 are **Backlog**.
 
 Start here: [`_planning/decisions/README.md`](_planning/decisions/README.md)
 (the ADR index) → then the [spec](_planning/spec/) and
 [blueprint](_planning/blueprint/).
 
-## Canonical decisions (source of truth = ADRs 0001–0005)
+## Canonical decisions (source of truth = ADRs 0001–0006)
 
 - **No payer auth in the MVP** → the MVP is **non-deployable** and the rail is
   **mocked**; live-rail flag defaults OFF until payer auth exists.
@@ -68,10 +80,14 @@ Start here: [`_planning/decisions/README.md`](_planning/decisions/README.md)
   one-time `management_token` returned at creation. Identity-free abuse controls
   still apply: per-IP rate limiting on create, amount caps, and uniform-404 token
   hygiene. ([ADR-0003](_planning/decisions/0003-anonymous-create.md))
-- **Structured input for the MVP**; natural-language parsing (rules-first, then
-  LLM) is deferred behind the same `Parser.parse(input)` interface. No LLM /
-  ModelClient wiring in Phase 0; the stub-the-model discipline stays dormant
-  until the NL phase. ([ADR-0004](_planning/decisions/0004-structured-input-mvp-nl-deferred.md))
+- **Rules-first NL in the MVP; LLM fallback deferred** — the deterministic rules
+  parser is the MVP front-end behind `Parser.parse(input)` + a mandatory confirm
+  gate. Only the **LLM fallback** is deferred behind the same interface. No LLM /
+  ModelClient wiring in Phase 0; the stub-the-model discipline stays dormant until
+  the LLM-fallback phase. The canonical parser constants (amount tiers, alias
+  pattern, Unicode rules) are pinned in ADR-0006 and shared by the parser and the
+  create endpoint.
+  ([ADR-0006](_planning/decisions/0006-rules-first-nl-parser-is-mvp.md), supersedes ADR-0004)
 - **Remaining MVP defaults** — async **request-to-pay** collect (records a
   `pending` collection_attempt; status resolves **poll-first** via a mock signed
   internal callback; never over-claims "paid"). Amount is **fixed at creation**,
@@ -98,18 +114,21 @@ Start here: [`_planning/decisions/README.md`](_planning/decisions/README.md)
 - Money as integer minor units with a currency-metadata exponent.
 - Audit-before-side-effect.
 
-## Delivery flow (mandatory)
+## Delivery flow
 
-Issue → branch (`<n>-<slug>`) → PR (`Closes #n`) → review → merge. Never commit
-to `main` directly.
+Issue → branch (`<n>-<slug>`) → PR (`Closes #n`) → merge. Feature work never commits
+to `main` directly (the `.githooks/pre-push` guard blocks it). **Project-scoped note
+(2026-08-03):** for this practice repo the user authorized merging to `main` **without
+review** — the flow is kept for its audit trail, but the review gate is waived here.
+See [`CLAUDE.md`](CLAUDE.md).
 
 ## Layout
 
 | Path | What |
 |------|------|
-| `_planning/decisions/` | **Architecture Decision Records — the source of truth (ADRs 0001–0005)** |
+| `_planning/decisions/` | **Architecture Decision Records — the source of truth (ADRs 0001–0006)** |
 | `_planning/spec/` | The specification (problem, URL schema, parsing, API, security, domain, open questions) |
 | `_planning/blueprint/` | Implementation blueprint (architecture, stack, data model, testing, phasing) |
-| `_planning/research/` | Design-exploration outputs that fed the spec |
+| `_planning/research/` | Design-exploration outputs that fed the spec (historical) |
 | `.githooks/pre-push` | Guardrail blocking direct pushes to `main` |
-| `CLAUDE.md` | Project-specific working conventions |
+| `CLAUDE.md` | Project-specific working conventions + delivery authorization |

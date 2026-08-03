@@ -1,4 +1,4 @@
-# CLAUDE.md — nomod-practice-1 (project-local)
+# CLAUDE.md — payments-links-via-natural-language (project-local)
 
 Project-specific conventions. Inherits everything from the global
 `~/.claude/CLAUDE.md` (delivery flow, git policy, engineering philosophy). This
@@ -11,12 +11,13 @@ the link is opened, the assumed backend performs a **generic server-side collect
 against a **mocked** rail. No real money moves; the server and link/URL schema are
 designed here, not integrated against a live rail.
 
-This is a **practice, non-deployable build**. The MVP takes **structured
-args/JSON input** — natural-language parsing is a **named later phase**, not part
-of the MVP (see [ADR-0004](_planning/decisions/0004-structured-input-mvp-nl-deferred.md)).
-The canonical decisions below are settled; the ADRs in
-[`_planning/decisions/`](_planning/decisions/) (0001–0005) are the source of
-truth, and every file in this repo must stay consistent with them.
+This is a **practice, non-deployable build**. The MVP parses **natural language**
+via a **deterministic rules-first parser** behind a **mandatory human confirm gate**
+(see [ADR-0006](_planning/decisions/0006-rules-first-nl-parser-is-mvp.md), which
+supersedes ADR-0004); only the **LLM fallback** is a named later phase. "No LLM in
+the MVP" stays true; "no NL in the MVP" does not. The canonical decisions below are
+settled; the ADRs in [`_planning/decisions/`](_planning/decisions/) (0001–0006) are
+the source of truth, and every file in this repo must stay consistent with them.
 
 ## Non-negotiable constraints (payments-specific)
 
@@ -61,10 +62,12 @@ truth, and every file in this repo must stay consistent with them.
   MVP. `merchant_id` is a nullable/`anonymous` seam. Identity-free abuse controls
   still apply: **per-IP rate limiting on create, amount caps, uniform-404 token
   hygiene**. Per-merchant velocity caps are moot without a merchant.
-- **Structured input, NL deferred** ([ADR-0004](_planning/decisions/0004-structured-input-mvp-nl-deferred.md)):
-  MVP accepts **structured args/JSON only**; NL parsing (rules-first, then LLM) is
-  deferred behind the **same `Parser.parse(input)`** interface. **NL remains the
-  product goal.** No LLM / `ModelClient` wiring in Phase 0.
+- **Rules-first NL in the MVP, LLM deferred** ([ADR-0006](_planning/decisions/0006-rules-first-nl-parser-is-mvp.md), supersedes ADR-0004):
+  the MVP parses **natural language** with a **deterministic rules-first** extractor
+  behind the **same `Parser.parse(input)`** interface and a mandatory confirm gate;
+  only the **LLM fallback** is deferred to Phase 1. No LLM / `ModelClient` wiring in
+  Phase 0. The canonical parser constants (amount tiers, alias pattern, Unicode
+  rules) are pinned in ADR-0006 and shared by the parser and the create endpoint.
 - **Collect model & lifecycle** ([ADR-0005](_planning/decisions/0005-remaining-mvp-defaults.md)):
   **async request-to-pay** — collect records a `pending` `collection_attempt`;
   status resolves **poll-first** via a mock/internal signed callback; never
@@ -92,13 +95,15 @@ truth, and every file in this repo must stay consistent with them.
 
 ## Testing the LLM-dependent part
 
-Phase 0 is structured-only and has **no LLM**, so the "stub-the-model" discipline
-is **dormant until the NL phase**; the pure validator/CLI tests carry Phase 0. The
-NL parser, when it lands, wraps a (possibly) non-deterministic model call inside a
-deterministic shell: **stub the model call; assert on observable effects** — the
-parsed struct's shape, the built link/token, the server request payload. Never
-assert on raw model prose. Test the collect side-effect against a fake/local
-server, **never a real rail**. (Global learning: "Testing AI/LLM-Dependent Code".)
+Phase 0 runs the **deterministic rules NL parser** and has **no LLM**, so the
+"stub-the-model" discipline is **dormant until the LLM-fallback phase**; the rules
+extractors + validator + amount-normalization golden suite + rules-injection tests
+carry Phase 0 (zero tokens). The **LLM fallback**, when it lands, wraps a
+non-deterministic model call inside a deterministic shell: **stub the model call;
+assert on observable effects** — the parsed struct's shape, the built link/token, the
+server request payload. Never assert on raw model prose. Test the collect side-effect
+against a fake/local server, **never a real rail**. (Global learning: "Testing
+AI/LLM-Dependent Code".)
 
 ## Cross-project knowledge
 
@@ -109,9 +114,26 @@ practice build; the payee alias here is generic, not rail-specific).
 
 ## Working state
 
-- **Decisions:** resolved — ADRs 0001–0005 are Accepted and are the source of
-  truth. Spec and blueprint are being propagated to match.
-- **Phase:** planning — no kanban board provided yet, so no feature branches and
-  no implementation. Planning/spec docs only until the board is confirmed.
-- **When implementation starts:** follow the mandatory delivery flow (issue →
-  branch `<n>-<slug>` → PR `Closes #n` → review → merge). Never commit to `main`.
+- **Decisions:** resolved — ADRs 0001–0003, 0005, 0006 Accepted (0004 **superseded**
+  by 0006). ADR-0006 makes the deterministic rules NL parser the MVP front-end.
+  Source of truth; spec + blueprint propagated to match.
+- **Repo & board:** private repo `mrinal-aswin/payments-links-via-natural-language`;
+  GitHub Project **#4** seeded with **33 issues** across milestones **M1/M2/M3** — all
+  **18 M1 (Walking Skeleton)** issues are **Ready**; M2/M3 are **Backlog**.
+- **Phase:** planning complete; implementation not started. Begin with the M1 `Ready`
+  issues via the delivery flow.
+- **When implementation starts:** follow the delivery flow (issue → branch
+  `<n>-<slug>` → PR `Closes #n` → merge). Feature work never commits directly to
+  `main`; the `.githooks/pre-push` guard enforces this
+  (`git config core.hooksPath .githooks`). Bootstrap/initial-import may push `main`
+  with `--no-verify`.
+
+## Delivery authorization (project-scoped, 2026-08-03)
+
+For **this project only**, the user granted full autonomous execution: implement
+backlog issues and **merge to `main` WITHOUT human review** — no "ask before merging"
+gate, no waiting for review. Keep the audit structure (issue → branch `<n>-<slug>` →
+PR `Closes #n` → merge); just don't block on review. Rationale: practice session.
+**Scoped to `payments-links-via-natural-language` only** — do NOT generalize this
+auto-merge-without-review to any other project or future session unless the user says
+so. (This intentionally overrides the global "ask before merging" rule for this repo.)

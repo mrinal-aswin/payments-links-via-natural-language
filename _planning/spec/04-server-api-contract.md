@@ -1,6 +1,7 @@
 # 04 — Server API Contract
 
-> Reflects ADRs [0001](../decisions/0001-payer-auth-none-mvp-non-deployable.md)-[0005](../decisions/0005-remaining-mvp-defaults.md).
+> Reflects ADRs [0001](../decisions/0001-payer-auth-none-mvp-non-deployable.md)-[0006](../decisions/0006-rules-first-nl-parser-is-mvp.md).
+> ADR-0006 changes the input front-end (rules-first NL parse upstream), not this server contract.
 > The MVP is **non-deployable** (no payer auth, mocked rail).
 
 The server is **assumed to exist** — we design its contract (it is a

@@ -20,7 +20,10 @@ the "why" auditable and stops us re-litigating settled choices.
 | [0001](0001-payer-auth-none-mvp-non-deployable.md) | No payer auth in MVP → MVP non-deployable | Accepted | Q1 |
 | [0002](0002-currency-aed-generic-rail.md) | Currency is AED; generic (non-UPI) payee handle | Accepted | Q2 |
 | [0003](0003-anonymous-create.md) | Anonymous link creation in the MVP | Accepted | Q3 |
-| [0004](0004-structured-input-mvp-nl-deferred.md) | Structured input for MVP; NL deferred | Accepted (flagged) | Q8 |
+| [0004](0004-structured-input-mvp-nl-deferred.md) | Structured input for MVP; NL deferred | Superseded by ADR-0006 | Q8 |
 | [0005](0005-remaining-mvp-defaults.md) | Remaining MVP defaults (collect/amount/failure/lifecycle/PSP/tenancy) | Accepted | Q4, Q5, Q6, Q7, Q9, Q10 |
+| [0006](0006-rules-first-nl-parser-is-mvp.md) | Rules-first NL parser is the MVP front-end; LLM fallback deferred | Accepted | Q8 (supersedes ADR-0004) |
 
-_All 10 open questions resolved (2026-08-03). Spec + blueprint propagated to match._
+_All 10 open questions resolved (2026-08-03). ADR-0006 re-sequences Q8: the deterministic
+rules NL parser is now the MVP front-end (Phase 0); only the LLM fallback stays deferred to
+Phase 1. Spec + blueprint propagated to match._

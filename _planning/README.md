@@ -13,7 +13,7 @@ questions we need to resolve together.
 | [`spec/00-overview.md`](spec/00-overview.md) | One-page summary: problem, goals, non-goals, worked example |
 | [`spec/01-problem-and-goals.md`](spec/01-problem-and-goals.md) | Problem framing, users, success criteria |
 | [`spec/02-url-schema.md`](spec/02-url-schema.md) | The link model + URL schema (the core design tension) |
-| [`spec/03-nl-parsing.md`](spec/03-nl-parsing.md) | Turning the sentence into structured fields |
+| [`spec/03-nl-parsing.md`](spec/03-nl-parsing.md) | Turning the sentence into structured fields (deterministic rules parser — the MVP front-end) |
 | [`spec/04-server-api-contract.md`](spec/04-server-api-contract.md) | The assumed server's API (we design it) |
 | [`spec/05-security-model.md`](spec/05-security-model.md) | Threat model + controls (payments = high stakes) |
 | [`spec/06-domain-model.md`](spec/06-domain-model.md) | Money, payee identifiers, the payment-intent state machine |
