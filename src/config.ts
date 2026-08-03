@@ -57,6 +57,20 @@ export function assertMockRail(): void {
   }
 }
 
+/**
+ * Fail-safe config gate for a real deploy (NODE_ENV=production): refuse the dev encryption
+ * key and require the public base URL (link URLs embed it). No-op in dev/tests.
+ */
+export function assertProdConfig(): void {
+  if (envStr("NODE_ENV", "") !== "production") return;
+  if (!/^[0-9a-fA-F]{64}$/.test(envStr("FIELD_ENCRYPTION_KEY", ""))) {
+    throw new Error("FIELD_ENCRYPTION_KEY must be a real 64-hex key in production (the dev default is refused).");
+  }
+  if (envStr("PUBLIC_BASE_URL", "") === "") {
+    throw new Error("PUBLIC_BASE_URL is required in production — link URLs embed it.");
+  }
+}
+
 export interface AppConfig {
   port: number;
   publicBaseUrl: string;
