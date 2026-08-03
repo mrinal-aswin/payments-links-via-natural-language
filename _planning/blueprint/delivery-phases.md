@@ -1,0 +1,83 @@
+# Blueprint — Delivery Phases
+
+> Reflects ADRs [0001](../decisions/0001-payer-auth-none-mvp-non-deployable.md)-[0005](../decisions/0005-remaining-mvp-defaults.md).
+> Phase N maps to milestone **M(N+1)** on the board.
+
+Three phases, each a shippable/demoable vertical slice. The mechanism-level safety
+is held to the **full bar from Phase 0** even though the rail is mocked — so a
+future deployable build is an extension, not a rewrite.
+
+## Phase 0 → Milestone M1 — Walking skeleton (practice MVP, mocked rail, dry-run default)
+
+**Goal:** prove the full path structured-input→validate→store→link→resolve→collect
+end-to-end, both risky seams (Provider rail; the future model client) injectable
+and stubbed/mocked, mechanism safety at full bar. The build is **non-deployable**.
+
+- Domain schema + `Money` (AED, integer fils) + pure `validate()` (amount>0, alias
+  pattern, rail↔currency admissibility)
+- **Structured-input** parser behind a stable `Parser.parse()` interface (no LLM)
+- Immutable `payment_intent` + `collection_attempt` ledger + `state_transition`;
+  SQLite behind the store port; migrations from day one
+- ≥128-bit CSPRNG token + link builder (URL carries zero payment data)
+- **Create — anonymous** ([ADR-0003](../decisions/0003-anonymous-create.md)):
+  idempotent, returns token + one-time `management_token`; per-IP rate limit + amount caps
+- Leak-proof read-only/idempotent `GET /by-link/{token}` (generic page, no OG tags,
+  `noindex`, `no-referrer`, `no-store`, uniform 404)
+- Collect trigger — **async request-to-pay** against the **mocked** Provider;
+  two-layer idempotency (server-derived key replay + atomic conditional transition)
+  + transactional outbox; terms frozen + hash-bound; expiry enforced inside the txn
+- Status — **poll-first**; never over-claims "paid"
+- Revocation + lifecycle — single-use, 24h default TTL, revoke via `management_token`
+- **Non-deployable guard** — live-rail feature flag defaults **off** and refuses to
+  flip without payer auth; loud banner in README + CLI
+- CLI author flow — dry-run prints the parsed request + built URL; create/collect
+  require `--confirm`
+- Test harness — deterministic parser/validator unit tests + collect against a local
+  fake Provider (exactly-once, no-retry-on-timeout, leak-proof page, non-deployable
+  guard, money property tests)
+- At-rest encryption of sensitive columns + split audit store *(retained; may be
+  simplified for pure practice, but the seams stay)*
+
+## Phase 1 → Milestone M2 — Hardening + Natural Language
+
+**Goal:** make the common case robust and failures safe; land the **headline NL
+feature** behind the same `Parser.parse()` seam, driven by observed failures.
+
+- **NL parser (rules-first)** behind the same `Parser.parse()` interface *(marquee)*
+- **NL parser LLM fallback** — always re-validated; regex/raw-span wins any
+  structural-field disagreement; stub-the-model tests
+- Amount-normalization module (AED formats: `AED 500`, `1,50,000`, `1.5k`, `1500/-`)
+  with a golden test per format
+- Idempotency + double-charge guard proven under concurrent same-token/different-key retries
+- Structured logging with secret/PII + token redaction; error taxonomy with a `retryable` flag
+- Input-safety caps + injection controls (NL treated as data)
+- Config/secret from env with the empty-string-vs-unset guard
+- Nightly golden contract suite vs the real model, marker-gated (never flakes the PR gate)
+
+## Phase 2 → Milestone M3 — Deployable / Production
+
+**Goal:** make it deployable. This phase supersedes ADR-0001 and ADR-0003 and wires
+a real rail.
+
+- **Payer authentication at capture** (supersedes [ADR-0001](../decisions/0001-payer-auth-none-mvp-non-deployable.md)) — the deployability gate
+- **Authenticated merchant create** (supersedes [ADR-0003](../decisions/0003-anonymous-create.md)); per-merchant velocity caps
+- Real rail behind a **live-provider feature flag**; Provider adapter; sandbox smoke test gates the flip; rollback = flip to mock
+- Audit ledger write **before** the irreversible collect (non-fatal to success, but blocks an unaudited collect)
+- Signed webhooks (HMAC, 5-min tolerance) + independent reconciliation before any "paid" is trusted; poll remains the fallback
+- Hybrid link model: opaque public link + short-lived KMS-signed internal envelope
+- Retention + automatic purge of expired intents; DPDP erasure via crypto-shredding
+- Merchant KYC risk tiering, payout holds/clawback; velocity/anomaly detection + WAF/step-up
+- Compliance: SCA/3DS where applicable; hosted-fields tokenization (PAN out of PCI scope)
+- Observability metrics + alerts (parse success, collect success/decline, latency); tracing; provider circuit breaker
+- CI: fast deterministic PR gate; nightly contract job; artifacts on non-tag builds; `paths-ignore` docs; runbook + PR template enforcing the DoD
+
+## Dependency notes
+
+- **Deployability is a Phase 2 concern**, not Phase 0: payer auth ([ADR-0001](../decisions/0001-payer-auth-none-mvp-non-deployable.md))
+  and authenticated create ([ADR-0003](../decisions/0003-anonymous-create.md)) are the gates.
+- **Natural language is Phase 1** ([ADR-0004](../decisions/0004-structured-input-mvp-nl-deferred.md)):
+  the `Parser.parse()` interface exists from Phase 0; the model lands in Phase 1.
+- Rail/currency is settled: single-currency **AED** over a generic mocked rail
+  ([ADR-0002](../decisions/0002-currency-aed-generic-rail.md)).
+- Delivery flow: every issue → branch `<n>-<slug>` → PR `Closes #n` → review → merge.
+  Never commit to `main`.

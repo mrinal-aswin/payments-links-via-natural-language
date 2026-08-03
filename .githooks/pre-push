@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Guardrail: refuse direct pushes to the default branch.
+#
+# This is a guardrail, not a security control. `git push --no-verify` bypasses
+# it deliberately, so genuine hotfixes stay possible.
+#
+# IMPORTANT: git config is NOT cloned. On every fresh clone/machine this hook is
+# inert until you run (from the repo root):
+#
+#     git config core.hooksPath .githooks
+#
+# Do that first, or the guardrail silently does nothing.
+
+set -euo pipefail
+
+protected_branch="main"
+remote="${1:-}"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ "$remote_ref" == "refs/heads/${protected_branch}" ]]; then
+    echo "pre-push: direct push to '${protected_branch}' is blocked." >&2
+    echo "          Open a PR from a feature branch (issue -> branch -> PR -> merge)." >&2
+    echo "          Override for a genuine hotfix with: git push --no-verify" >&2
+    exit 1
+  fi
+done
+
+exit 0

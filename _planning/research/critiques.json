@@ -1,0 +1,102 @@
+[
+  {
+    "target": "url-schema dimension: server-stored payment-intent + opaque token (option b) for an NL->UPI collect-link generator",
+    "verdict": "sound-with-fixes",
+    "attacks": [
+      {
+        "attack": "Link-preview / page-scrape leak. The recommendation's whole thesis is 'confidentiality via absence' — nothing sensitive in the URL string. But GET /i/{token} MUST render a human-verifiable confirmation page (payee VPA, name, amount, purpose) so the payer can check before paying. WhatsApp/SMS/Signal/Slack/Telegram link-preview bots follow the opaque URL and scrape that page's <title>/OpenGraph/body to build the preview card — the same untrusted-channel bots the rationale cites as the reason to avoid (c). The sensitive triple lands in the chat preview card, access logs, and the crawler's cache, automatically, the moment the sender pastes the link, before the recipient ever clicks.",
+        "impact": "The central privacy argument is substantially false against the exact threat model invoked. (b) relocates the leak from URL string to page body; it does not eliminate it. 'Zero sensitive data' is true only of the URL characters, not of what the URL discloses when followed.",
+        "fix": "Serve NO sensitive data to an unauthenticated GET: generic <title>, no OG/Twitter tags, no payee/amount in server-rendered HTML; load details client-side after an explicit user gesture (or behind a lightweight gate). Send Referrer-Policy: no-referrer, Cache-Control: no-store, X-Robots-Tag: noindex. Frame the privacy benefit honestly: it defeats URL-string parsers, not link-followers."
+      },
+      {
+        "attack": "Unspecified token generation enables enumeration. The design shows a 22-char token but never mandates how it is minted. If it is a sequential ID, hashids of the row id, timestamp-derived, or otherwise low-entropy, an attacker walks the space and harvests every active intent's VPA/amount/purpose at scale. Even with high entropy, there is no rate limiting or uniform error response specified, so a differential oracle (404 vs 410-expired vs 200-active) leaks which tokens exist.",
+        "impact": "Mass harvesting of financial identifiers and spend data — reintroducing precisely the leak (b) claims to solve, but wholesale rather than one link at a time.",
+        "fix": "Mandate CSPRNG token >=128 bits (URL-safe). Return an indistinguishable generic 404 for invalid/expired/nonexistent (no oracle). Rate-limit and alert on /i resolve failures per IP/ASN."
+      },
+      {
+        "attack": "Unauthenticated create endpoint = opaque phishing lure + DoS. If POST /create lacks auth/authz, an attacker mints an intent with payee_vpa=attacker@upi, amount, purpose='Electricity bill' and gets a pristine https://pay.example.com/i/... link. Opacity — the privacy feature — removes the recipient's ability to eyeball the destination VPA before clicking; with (c) a wary user sees pa=attacker@upi, with (b) they see nothing until the UPI app pops (and many approve reflexively). Same endpoint enables store-flooding.",
+        "impact": "Opaque links are better phishing payloads than plain ones; store/token-space/cost exhaustion; polluted audit trail. Tamper-proofing is 'free' only because trust moved wholesale to the create path, which the design leaves ungoverned.",
+        "fix": "Auth + per-principal rate limit on create. The confirmation UI MUST prominently display payee VPA + name + amount for human verification before hand-off. Bound/validate amount, currency (INR-only for UPI), and VPA format at create."
+      },
+      {
+        "attack": "GET-triggered state mutation vs. automatic prefetchers. Resolve is described as emitting the intent 'only then', implying possible view/consume/expiry-on-open semantics. Microsoft Safe Links, Gmail proxy, corporate AV/proxy scanners, browser prefetch, and the preview bots above all fetch the URL unbidden. If resolve marks viewed/single-use/consumed or increments state on GET, these fire it.",
+        "impact": "Link dies or is marked 'opened/consumed' before the real recipient clicks (denial); corrupted audit/status — the very lifecycle (b) sells as its advantage becomes unreliable.",
+        "fix": "GET is strictly idempotent and read-only. Any consumption/status change happens only on an explicit POST confirmed action, never on resolve."
+      },
+      {
+        "attack": "The store is a concentrated PII/financial honeypot; encryption-at-rest is deferred. (b) 'centralizes sensitivity into one hardenable store' — which now holds every VPA (bank-linked, often name/phone-bearing) + amount + purpose ever generated, with rows persisting past the 7-day expiry for audit. Encryption-at-rest and retention are listed as future bolt-ons.",
+        "impact": "One store compromise leaks everything at once, vs (a)/(c) leaking one link at a time — the blast radius is inverted. India DPDP Act 2023 exposure for financial identifiers held in plaintext with no purge policy.",
+        "fix": "Encrypt sensitive columns at rest from day one (not a bolt-on). Define retention + automatic purge of expired intents. Minimize stored fields. Access controls + access audit on the store."
+      },
+      {
+        "attack": "Hand-off intent injection / unvalidated stored fields. The server builds upi://pay?pa=..&pn=..&am=..&tn=..&tr=.. from stored values. If payee_name/purpose/VPA aren't strictly validated and re-encoded at create AND at hand-off, injected '&', control chars, or extra key=value pairs (e.g. a second &am= or &mode=) can override amount/params — UPI deep-link parsing is app-dependent and inconsistent. If hand-off is done via a 302 to the upi:// URL, an unvalidated field is an open-redirect primitive.",
+        "impact": "Amount/payee manipulation despite server storage; misleading transaction notes; potential redirect to arbitrary scheme — defeating the 'no editable fields to tamper' claim by moving the injection point to create-time.",
+        "fix": "Strict allowlist validation at create (VPA regex, currency=INR, amount integer range, purpose charset), reject control/delimiter chars, canonical percent-encoding at hand-off, integer-only paise->decimal formatting (locale-independent)."
+      },
+      {
+        "attack": "Residual leak through the token itself, plus reusable/replay semantics. The opaque token is a bearer credential and travels through the same untrusted channels the rationale enumerates (chat, proxy logs, Referer, synced history). Anyone who obtains the token — not just a URL-string parser — resolves it and learns the triple. Separately, a P2P UPI collect link has no reliable payment callback, so single-use cannot be enforced on payment; the link is effectively reusable and replayable (double-pay, wrong-payer in a group).",
+        "impact": "Privacy is reduced, not eliminated (overclaim). Reusable-by-default links invite double payment and payment by unintended parties; 'single-use' cannot be honestly promised for P2P.",
+        "fix": "Short default expiry; optional PIN/OTP gate for higher-value intents; document reusable-vs-single-use semantics explicitly and don't claim single-use where the UPI flow can't confirm it."
+      }
+    ],
+    "mustFix": [
+      "Serve zero sensitive data to unauthenticated GET on /i/{token}: no OG/Twitter meta, generic title, details loaded only after explicit user action; add Referrer-Policy: no-referrer, Cache-Control: no-store, noindex. This is the fix that makes (b)'s privacy claim actually true against link-preview bots.",
+      "Mandate CSPRNG tokens >=128 bits, a uniform generic 404 for invalid/expired/nonexistent (no differential oracle), and rate limiting on resolve.",
+      "Authenticate and rate-limit the create endpoint; the confirmation UI must display payee VPA + name + amount for human verification before hand-off (opacity otherwise strengthens phishing).",
+      "Make GET resolve strictly idempotent and read-only; move any status/consume mutation to an explicit POST so prefetchers and safe-link scanners can't consume or kill links.",
+      "Encrypt sensitive columns at rest from day one and define a retention/auto-purge policy — treat the store as the financial-identifier honeypot it is, not a future hardening task.",
+      "Strictly validate and canonically re-encode all stored fields at create and at hand-off (VPA regex, INR-only, integer paise math, reject delimiter/control chars) to prevent upi:// param injection/override and any redirect abuse.",
+      "State reusable-vs-single-use semantics explicitly; do not claim single-use for P2P collect where no reliable payment callback exists. Correct the design's overclaims ('zero sensitive data', 'confidentiality solved') to 'defeats URL-string parsers, not link-followers'."
+    ]
+  },
+  {
+    "target": "Security design for the NL→payment-collect-link utility (opaque server-side reference token for MVP, opaque link + signed internal envelope for production, with the layered control set)",
+    "verdict": "sound-with-fixes",
+    "attacks": [
+      {
+        "attack": "MVP authorize/capture step authenticates nobody. The design defers real payer auth (3DS/SCA/authenticated wallet) to production, yet claims the MVP view/authorize split keeps the model 'honest.' In the MVP the 'explicit payer confirmation' is just a button click available to whoever holds the link. Both sides of the view/authorize boundary are reachable by the same anonymous bearer, so the split authenticates nothing. Combined with the design's own leak analysis (token leaks via Referer, shared-device history, proxy/CDN logs, unfurl bots), an attacker who reads one proxy log line replays the token and drives the capture POST.",
+        "impact": "Link possession = ability to move money in the MVP — the exact property the design claims to prevent. Because the mocked rail is swapped for a real one later, a shipped MVP with this shape is a working unauthenticated charge endpoint. The 'clean evolution path' promise is false: the missing control (an authenticated payer at capture) is the security spine, not an add-on.",
+        "fix": "The payer authentication step is NOT optional in the MVP. Even with a mocked rail, gate capture behind a real payer-side proof that is independent of link possession: a one-time code sent to a payer contact the merchant supplied at link creation (email/SMS OTP), or an authenticated wallet session. The mock is the money movement, never the authentication. If payer auth genuinely cannot ship in MVP, state explicitly that the MVP is a non-deployable prototype and must never touch a live rail."
+      },
+      {
+        "attack": "Double-capture via TOCTOU on the single-use state machine. The design lists an idempotency key but conflates two different guarantees: idempotency dedups the SAME key; it does nothing for concurrent requests carrying the SAME token with DIFFERENT keys. If the capture path does read-status-then-update (SELECT status='authorized' … then UPDATE status='captured'), two concurrent requests both pass the read before either writes, and both capture.",
+        "impact": "Payer charged twice (or N times) for one request; reconciliation breaks; disputes. Idempotency, as specified, does not close this because the attacker simply varies the idempotency key per parallel request.",
+        "fix": "Make the transition atomic and authoritative in the datastore: single conditional update `UPDATE payment_request SET status='captured' WHERE id=? AND status='authorized' AND now()<expires_at RETURNING …`, capture only if exactly one row changed; or a DB unique constraint on (request_id, terminal_capture). Server-derive the idempotency key from the token+request, do not trust a client-supplied one (client-controlled keys enable idempotency poisoning: pre-register the key with a canned/failed result so the real capture dedups to it)."
+      },
+      {
+        "attack": "Mutable amount between view and capture. 'Amount fixed server-side' prevents CLIENT tampering but says nothing about the MERCHANT (or a compromised merchant session) editing the PaymentRequest amount after the payer has viewed/authorized. Payer sees and confirms $10; merchant edits the server record to $500; capture reads the current server value.",
+        "impact": "Payer authorizes one amount and is charged another — a bait-and-switch that the 'server-side amount' control actively conceals from the payer, since the tamper is invisible client-side. Directly defeats the informed-consent property the authorize step is supposed to provide.",
+        "fix": "Freeze the economic terms (amount, currency, payee) at the moment they are presented to the payer / at authorize. Bind the payer's confirmation to a hash of those exact terms. Any merchant edit after presentation must void the token and force the payer through a fresh view+authorize, never silently re-price an in-flight request."
+      },
+      {
+        "attack": "Merchant-side abuse: the product is a phishing/scam link factory on your own trusted domain. The only creation control is 'merchant authenticated to CREATE a link.' A malicious or compromised merchant account mints unlimited legitimate-looking collect links hosted on the platform's reputable domain and TLS cert, asking victims to pay. This is the dominant real-world abuse of collect-link products, not token enumeration.",
+        "impact": "Platform becomes the trust anchor for scams; brand/domain reputation damage, chargebacks, card-scheme fines, potential facilitation of money laundering (collect from victims → payout to attacker). No amount of payer-side token hygiene touches this.",
+        "fix": "Treat the merchant as an attacker too. Add: merchant onboarding/KYC risk tiering, per-merchant creation and collection velocity caps, payout holds/delays for new or anomalous merchants, link-content and destination monitoring, and a fast kill/revocation + payout-clawback path. Do not defer all of this to 'production' — at minimum ship per-merchant velocity caps and a revocation API in MVP."
+      },
+      {
+        "attack": "Audit store centralizes exactly the PII the URL design worked to avoid, and 'append-only' contradicts 'GDPR handling.' The audit record holds payer instrument fingerprint + IP/UA + amount + payee per capture. The base threat model assumes the primary DB is not breached, but audit/observability data is routinely shipped to SIEMs, log aggregators, and wide-access backups — a softer target with more readers. Instrument fingerprints enable cross-merchant payer tracking. Append-only immutability directly conflicts with the listed right-to-erasure requirement.",
+        "impact": "A single audit-pipeline compromise yields a linkable corpus of who-paid-whom-how-much — higher-value than any leaked opaque token. GDPR erasure requests cannot be honored against an append-only store, creating a compliance defect the design lists both halves of without resolving.",
+        "fix": "Split the record: a tamper-evident hash-chain / append-only ledger holding only non-PII metadata (request id, amount, currency, result, correlation id, timestamp), and a separately-stored, encrypted, ERASABLE PII payload (instrument fingerprint, IP/UA) keyed by request id. Support erasure via crypto-shredding (drop the per-record key) so the ledger stays intact while PII becomes unrecoverable. Restrict and audit access to the PII store; strip it from log shipping."
+      },
+      {
+        "attack": "Cheap leak-mitigation headers are wrongly deferred to production while the MVP already treats the token as the credential. Referrer-Policy: no-referrer, Cache-Control: no-store, and CSP are one-line MVP-cost controls, but the design lists them as production-only. Meanwhile the MVP relies on the opaque token in the URL as its auth. So the MVP leaks that token via Referer to every third-party asset on the page and permits shared-cache storage of the credential-bearing page.",
+        "impact": "The MVP's own credential leaks through the precise channels the design's rationale enumerates as fatal — self-inflicted, for controls that cost nothing to add now.",
+        "fix": "Move Referrer-Policy: no-referrer, Cache-Control: no-store, HTTPS/HSTS, and token redaction in access/error logs into the MVP baseline. These are not production hardening; they are load-bearing given the token-in-URL model."
+      },
+      {
+        "attack": "Success derived from a client-controlled redirect/callback instead of a server-to-server signed webhook + reconciliation. Webhooks and PSP reconciliation are deferred to production; the MVP mocks the rail. If capture success is inferred from the payer's return redirect (e.g., a status param or return to a success URL), an attacker forges the success return without paying.",
+        "impact": "Merchant marks an order paid / releases goods on a spoofed success — classic redirect-tampering. In MVP this is invisible because the rail is mocked, so the insecure pattern can be baked in and survive into production.",
+        "fix": "Capture state must only ever be advanced by a server-side authority (the rail/PSP), never by a client redirect. In the MVP mock, model this as a server-side callback the client cannot forge (signed, or an internal call), and treat the payer redirect purely as UI. Add signed-webhook verification + independent reconciliation before any 'paid' state is trusted in production."
+      }
+    ],
+    "mustFix": [
+      "Ship a real payer-side authentication at capture in the MVP (OTP to a merchant-supplied payer contact, or authenticated wallet) — the view/authorize split is security theater while both sides are reachable by the same anonymous link holder. If it cannot ship, label the MVP non-deployable and forbid connecting it to a live rail.",
+      "Make the single-use transition atomic (conditional UPDATE ... WHERE status='authorized' AND now()<expires_at, or a DB unique constraint), and server-derive the idempotency key bound to the token+terms — do not rely on a client-supplied key or read-then-write. Enforce expiry inside the same capture transaction, not via a status-flip sweeper.",
+      "Freeze amount/currency/payee at payer presentation and bind the payer's confirmation to a hash of those terms; any merchant edit voids the token and forces re-view. 'Server-side amount' must also mean 'immutable after presentation.'",
+      "Add merchant-side abuse controls (per-merchant velocity caps, revocation API, payout holds for new/anomalous merchants, content/destination monitoring) in the MVP — the product's primary real-world abuse is legitimate-looking scam links on your trusted domain, not token enumeration.",
+      "Split the audit store into a non-PII tamper-evident ledger plus a separately-encrypted, crypto-shreddable PII payload; keep instrument fingerprint/IP out of log shipping and resolve the append-only vs GDPR-erasure contradiction explicitly.",
+      "Move Referrer-Policy: no-referrer, Cache-Control: no-store, HTTPS/HSTS, and access-log token redaction into the MVP baseline (not production) since the MVP already treats the URL token as the credential.",
+      "Never advance capture state from a client redirect; only a server-side/PSP authority may mark paid. Model this in the MVP mock (unforgeable server callback) so the secure pattern is baked in before a real rail is attached."
+    ]
+  }
+]

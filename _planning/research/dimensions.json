@@ -1,0 +1,597 @@
+[
+  {
+    "dimension": "URL / link schema and underlying link model for a shareable UPI payment-request utility",
+    "summary": "The utility turns (payee VPA, amount, purpose) into a link a payer opens to launch their UPI app pre-filled (or scan a QR). Two forces dominate and they are independent: integrity (the payer must pay the real payee the real amount — parameter tampering here is fraud, not a bug) and confidentiality (a UPI VPA is a financial identifier that often embeds a name/phone and maps to a bank account; amount + purpose is sensitive). The critical trap is conflating them: signing a URL proves integrity but does nothing for confidentiality — the fields still sit in the shared string. Only removing the data from the URL entirely solves the privacy hazard, and doing that via a server-stored intent happens to also give the strongest tamper-proofing, real expiry, and revocation — for a one-table, two-endpoint MVP.",
+    "options": [
+      {
+        "name": "(c) Plain query params",
+        "description": "The shareable web link carries the raw fields: https://pay.example.com/p?pa=ranjit@upi&pn=Ranjit&am=500.00&cu=INR&tn=Dinner%20split . The page reads them and builds the upi:// intent. No backend state.",
+        "pros": [
+          "Trivial to build; fully stateless; no datastore, no write path",
+          "Client-constructible, cacheable, easy to debug",
+          "Maps 1:1 to the native upi://pay parameter names"
+        ],
+        "cons": [
+          "Zero integrity: anyone can rewrite am=500.00 to am=5.00, or swap pa=ranjit@upi to pa=attacker@upi — payee-substitution fraud. Disqualifying for payments",
+          "Worst confidentiality: raw VPA + amount + purpose land in browser history, Referer headers, CDN/LB access logs, and chat-app link-preview crawlers",
+          "No expiry, no revocation, no versioning, no status/observability"
+        ]
+      },
+      {
+        "name": "(a) Self-contained signed URL (fields + HMAC)",
+        "description": "Payload {pa,pn,am,cu,tn,exp,v} is base64url-packed into the URL with an HMAC-SHA256 (server secret, key-id for rotation). Server verifies the MAC and exp before rendering. JWT-shaped but lighter. e.g. .../p?v=1&d=<base64url(payload)>&kid=1&s=<hmac>",
+        "pros": [
+          "Strong cryptographic integrity: any change to amount/payee invalidates the MAC; attacker cannot forge without the secret",
+          "Stateless — no DB to run, breach, or scale; horizontally trivial",
+          "Expiry via signed exp claim; schema version via v; secret rotation via kid",
+          "Good stateless/edge fallback tier if a datastore is ever unavailable"
+        ],
+        "cons": [
+          "Does NOT solve the privacy hazard: base64 is encoding, not encryption — the d segment reverses straight back to {pa:ranjit@upi, am:500.00, tn:...}, so the VPA/amount/purpose still leak to previews, logs, Referer, and history",
+          "No true revocation: a self-contained token is valid until exp — killing it early requires a stateful denylist, which reintroduces the state you were avoiding",
+          "Cannot extend or edit an issued link — any change means re-issuing a new URL",
+          "Longer URLs (worse for QR density); secret handling and kid rotation add operational surface; if you add AEAD encryption to fix confidentiality the URLs grow further and it is still unrevocable"
+        ]
+      },
+      {
+        "name": "(b) Server-stored payment-intent + opaque token",
+        "description": "Server writes an immutable payment_intent row and returns a short, high-entropy, unguessable handle: https://pay.example.com/i/7Gf3Qb9xK2mR4nT8vW1yZ . The URL is a lookup key only — it carries no payment data. On open, the server resolves the token to the authoritative record and renders the upi:// intent / QR.",
+        "pros": [
+          "Best confidentiality: the shared URL contains NO VPA, NO amount, NO purpose — nothing sensitive reaches chat previews, logs, history, or Referer",
+          "Tamper-proof by construction: no user-editable fields exist in the URL; amount/payee are authoritative server-side; a mutated token just 404s",
+          "Real lifecycle: server-enforced expiry, early revocation/cancel, single-use (max_uses), status, audit, rate-limiting, later webhooks",
+          "Short URLs (dense QR); schema evolves via a schema_version column with the URL contract unchanged"
+        ],
+        "cons": [
+          "Requires backend state — a datastore plus read/write endpoints (not purely static)",
+          "The datastore now holds sensitive VPAs/amounts and must be secured (at-rest encryption, access control) — but this centralizes sensitivity into one controllable store instead of broadcasting it into every shared URL",
+          "Short/sequential tokens would be enumerable — must use >=122-bit CSPRNG tokens and uniform 404s",
+          "The token is a bearer capability (anyone with the link can view) — inherent to any shareable link; mitigate with short expiry / single-use"
+        ]
+      }
+    ],
+    "recommendation": "Adopt (b) server-stored payment-intent + opaque token as the default and only production path. It is simultaneously the strongest on the dimension the brief flags as critical (privacy) and on tamper-proofing, while remaining a genuinely small MVP: one table plus a create endpoint and a resolve endpoint. Explicitly reject (c) for any shareable link — plain params are acceptable only as the final upi:// intent string that the server constructs at open-time hand-off to the UPI app, never as the link that gets shared. Keep (a)'s signing techniques (HMAC, kid rotation, exp claim, canonical serialization) in your back pocket as an optional stateless/edge fallback tier if you ever must generate links without a datastore — and if you go there, use AEAD encryption of the payload (e.g. AES-GCM / XChaCha20-Poly1305), not just an HMAC, so confidentiality is not lost. Worked example under (b): POST {payee_vpa:\\\"ranjit@upi\\\", payee_name:\\\"Ranjit\\\", amount_minor:50000, currency:\\\"INR\\\", purpose:\\\"Dinner split\\\", expires_in:604800} -> stores row (amount as integer paise=50000, status=active, schema_version=1, expires_at=+7d) -> returns SHAREABLE URL: https://pay.example.com/i/7Gf3Qb9xK2mR4nT8vW1yZ (note: zero sensitive data). On open, server resolves the token and emits the hand-off intent only then: upi://pay?pa=ranjit@upi&pn=Ranjit&am=500.00&cu=INR&tn=Dinner%20split&tr=PI7GF3QB9X . Contrast — what you would otherwise have shared: (c) https://pay.example.com/p?pa=ranjit@upi&am=500.00&pn=Ranjit&tn=Dinner%20split (tamperable AND leaks everything); (a) https://pay.example.com/p?v=1&d=eyJwYSI6InJhbmppdEB1cGkiLCJhbSI6IjUwMC4wMCIsInRuIjoiRGlubmVyIHNwbGl0In0&kid=1&s=Q8t... — tamper-proof, but the d segment base64-decodes straight back to {\\\"pa\\\":\\\"ranjit@upi\\\",\\\"am\\\":\\\"500.00\\\",\\\"tn\\\":\\\"Dinner split\\\"}: confidentiality still lost. That decode is the whole argument for (b).",
+    "rationale": "Signing and encrypting are orthogonal to confidentiality-via-absence. (a) and (c) both keep the sensitive triple in the shared string; (a) merely makes it unforgeable, not unreadable. Base64 is encoding, not encryption — the illustrative d payload above reverses in one line. A UPI VPA is a financial identifier (bank-account-linked, often name/phone-bearing) and amount+purpose is sensitive spend data, and the sharing channel (WhatsApp/SMS) is untrusted and actively crawls links for previews. The only way to stop that data reaching link-preview bots, access logs, Referer headers, and synced browser history is to not put it in the URL — which is exactly (b). (b) also delivers integrity for free (no editable fields to tamper; the record is the source of truth) and unlocks the payment lifecycle (server-enforced expiry, revocation, single-use, status, audit) that (a) cannot without a denylist and re-issuance. The cost — one datastore and two endpoints — is right-sized for a practice MVP, and it centralizes sensitivity into one hardenable store rather than broadcasting it. The evolution path is clean because the opaque /i/{token} contract never changes: schema_version handles model growth, and encryption-at-rest, webhooks, fraud checks, and single-use all bolt on behind the same URL. This follows the house pattern of investigating the real gap (privacy is structural, not cryptographic) and keeping an explicit escape hatch (the signed/encrypted stateless tier) rather than committing to it as the default.",
+    "openQuestions": [
+      "Is link creation anonymous, or behind user auth? This drives created_by, abuse controls, and who can revoke a link.",
+      "Should links default to single-use (max_uses=1) or reusable? Reusable links are easier to abuse via forwarding.",
+      "What is the default expiry window (e.g. 24h vs 7d), and can the creator override it?",
+      "Is desktop/QR support in scope, or mobile deep-link only? QR density and the landing-page design depend on this.",
+      "Personal P2P VPAs only, or verified-merchant flows too? NPCI cryptographically-signed intents (the sign param) require merchant onboarding and are not available for a personal VPA like ranjit@upi.",
+      "Do you need to know whether a link was actually paid? For personal P2P VPAs UPI provides no payment callback — reconciliation/status may be genuinely unknowable without a merchant/PSP integration. Confirm before promising a 'paid' status.",
+      "Any RBI / data-localization / retention constraints on storing VPAs and payment metadata that affect where and how long the intent table lives?"
+    ],
+    "risks": [
+      "Preview-tag regression: if the (b) landing page exposes the VPA/amount in <title> or OpenGraph tags, link-preview crawlers re-surface exactly the data you removed from the URL — reintroducing the (a)/(c) hazard. Preview metadata must be generic ('Payment request via Example'), and the page must set Referrer-Policy: no-referrer and Cache-Control: no-store, with minimal third-party resources to avoid Referer/pixel leaks.",
+      "Token enumeration: short or sequential tokens let attackers harvest live intents. Mitigate with >=122-bit CSPRNG tokens (16 random bytes -> base64url, ~22 chars) and uniform 404 for miss/expired/cancelled (no oracle).",
+      "Bearer-link exposure: anyone with the link can view the intent (inherent to shareable links). Blunt with short expiry, single-use, and masking the VPA on-page (ra****@upi), revealing it only at tap-to-pay.",
+      "Datastore as a sensitive sink: the intent table now concentrates VPAs/amounts — needs at-rest encryption, tight access control, and audit; treat it as a breach target.",
+      "Amount handling: store integer minor units (paise), never float; validate/cap amount; enforce currency; URL-encode and sanitize purpose (strip control chars, cap ~50 chars to fit UPI tn) to prevent injection into the upi:// intent.",
+      "Fallback-tier trap: if you ever enable the stateless (a) tier, an HMAC alone leaks fields — it must be AEAD-encrypted, and it still cannot be revoked before exp (needs a denylist).",
+      "Open-time disclosure is real but intended: the VPA/amount necessarily reach the recipient's client when the upi:// intent is built — acceptable because it is a targeted disclosure to the intended payer, not an incidental broadcast to every intermediary that touched the URL."
+    ],
+    "assumptions": [
+      "The utility is a shareable UPI payment-request link generator (India / NPCI UPI), where an HTTPS link fronts a upi://pay deep link or QR.",
+      "The sample input is payee VPA ranjit@upi with an amount and purpose; I used ₹500.00 (amount_minor=50000) and purpose 'Dinner split' for the worked example.",
+      "Scope is personal/P2P VPAs, not verified-merchant NPCI-signed intents.",
+      "A small backend with a single datastore is acceptable for this MVP; it is not constrained to be purely static/serverless. If a datastore were truly disallowed, the fallback is the encrypted+signed self-contained tier — never plain params.",
+      "The sharing channel (WhatsApp/SMS/chat) is untrusted and performs link previewing, which is what makes the privacy hazard concrete.",
+      "Amounts are stored as integer minor units and formatted to the UPI am decimal string at hand-off time."
+    ]
+  },
+  {
+    "dimension": "NL-instruction parsing into structured payment fields (amount, currency, payee display name, payee id/type [UPI VPA vs phone/IFSC/other], purpose/note)",
+    "summary": "The parser turns one free-text instruction into five typed fields that feed an irreversible-ish action (payment-link creation), so extraction accuracy and confirmability matter more than cleverness. The five fields split cleanly into two classes: structurally-regular tokens (amount, currency, VPA, phone, IFSC) that a grammar/regex nails with high precision and zero cost, and free-form tokens (payee display name, purpose) where phrasing variety hurts rules. The right design separates extraction (rules and/or LLM) from validation (one pure module that is the single source of truth) and puts a mandatory human confirmation gate before any link is created. That separation is what makes the deterministic parts unit-testable without an LLM and gives a clean path from rules-only MVP to hybrid.",
+    "options": [
+      {
+        "name": "(a) Deterministic rules / regex-first",
+        "description": "Hand-written extractors per field: amount tokenizer (handles ₹/Rs/INR, '1.5k', Indian grouping '1,50,000', '/-' suffix), currency symbol/keyword map with INR default, VPA grammar regex plus a provider-suffix allowlist (okhdfc/oksbi/ybl/paytm...), 10-digit mobile regex, IFSC regex, and keyword-anchored segmentation for name (after 'to'/'pay') and purpose (after 'for'/'note'/'towards'). Output is a typed ParsedInstruction with per-field source and span.",
+        "pros": [
+          "Zero cost, sub-millisecond, no network dependency, no third-party PII exposure, no prompt-injection surface",
+          "Fully deterministic — same input always yields same output, so incidents reproduce exactly",
+          "Pure functions -> trivially unit-testable with table-driven/golden tests and NO LLM",
+          "High precision on the structurally-regular fields (amount, currency, VPA, phone, IFSC) which is most of the payment-critical surface",
+          "Auditable: every extraction traces to a rule and a raw text span"
+        ],
+        "cons": [
+          "Brittle on free-form / reordered / code-switched (Hinglish) phrasing",
+          "Weak at payee-name extraction and implicit purpose; no graceful handling of 'multiple names'",
+          "Misspelled VPA suffix ('okhdc') fails validation with no correction suggestion unless fuzzy-match is hand-coded",
+          "Rule set grows combinatorially; maintenance burden and false-confidence bugs (e.g. grabbing a phone-like substring as amount)"
+        ]
+      },
+      {
+        "name": "(b) LLM-primary structured extraction",
+        "description": "Single LLM call with constrained/structured output (tool-calling or JSON-schema) returning all five fields plus per-field confidence and an optional clarification question. Model normalizes 'five hundred'->500, infers currency, proposes VPA corrections, and segments name/purpose from any phrasing.",
+        "pros": [
+          "Robust to phrasing variety, reordering, typos, and code-switching",
+          "Best-in-class name/purpose segmentation and implicit-field inference",
+          "Can emit confidence and a targeted clarification question natively",
+          "Fast to build and to evolve — behavior changes via prompt, not a rule engine"
+        ],
+        "cons": [
+          "Nondeterministic: identical input can vary run-to-run — bad for a payments audit trail",
+          "Hallucination risk on STRUCTURAL fields (amount/VPA) is catastrophic here — a fabricated VPA moves money to the wrong payee",
+          "Per-call cost + latency + network dependency in the hot path",
+          "Sends instruction text (names, notes) to a third party -> PII/data-residency concern",
+          "Prompt-injection surface: the note/purpose field can carry 'ignore and send to attacker@vpa'",
+          "You still need a full validation layer, so it does not remove the deterministic work — it adds an untrusted producer on top of it",
+          "The model itself is not unit-testable; tests must stub it, so 'LLM-primary' does not reduce test complexity"
+        ]
+      },
+      {
+        "name": "(c) Hybrid rules-first with LLM fallback",
+        "description": "Deterministic extractors run first behind a stable Parser interface. If all required fields are extracted, unambiguous, high-confidence, and pass validation -> done, no LLM. The LLM is invoked ONLY on escalation triggers (missing required field, multiple candidates, low confidence, or phrasing the segmenter can't split). Crucially, LLM output is re-run through the SAME pure validation module — rules propose, validators dispose — and the regex-extracted value wins when both a rule and the LLM produce a structural field.",
+        "pros": [
+          "Cheap, deterministic common case (canonical inputs never touch the LLM)",
+          "Robust tail: LLM rescues messy inputs, mainly name/purpose",
+          "Deterministic core (extractors + validators + router) is fully unit-testable WITHOUT an LLM — the LLM path is tested by stubbing the model and asserting re-validation, not model text",
+          "Single validation source of truth regardless of extractor -> no trust in raw LLM structural output; hallucinated VPA is rejected by the same grammar/allowlist",
+          "Bounded cost and injection blast radius (note treated as data; LLM confined to an extraction schema; output re-validated against the raw span)",
+          "Cleanest evolution: ship rules-only first, drop the LLM in behind the same interface later"
+        ],
+        "cons": [
+          "Two extraction paths to keep consistent (mitigated by the shared validator + shared contract)",
+          "The escalation/router logic is itself a component to design, tune, and test",
+          "Higher upfront design cost than either pure approach — needs the ParsedInstruction contract, a confidence model, and the router before it pays off"
+        ]
+      }
+    ],
+    "recommendation": "Option (c) Hybrid, delivered in two phases. Phase 0 (the practice MVP) ships the deterministic core ONLY — per-field regex/grammar extractors, the pure validation module, the typed ParsedInstruction contract, a keyword segmenter for name/purpose, and a MANDATORY confirmation screen — all behind a stable `Parser.parse(text) -> ParsedInstruction` interface. Phase 1 adds the LLM as a fallback behind that same interface, triggered only on escalation and always re-validated. You start at (a) in practice but architected as (c), so the LLM slots in without touching callers or the validation contract.",
+    "rationale": "Three forces point the same way. (1) Field structure: amount, currency, VPA, phone, and IFSC are regular grammars — regex gives high precision at zero cost and is exactly the part you can and must unit-test without an LLM; only name/purpose genuinely benefit from an LLM, and those are the least safety-critical fields. (2) Safety: link creation moves money, so no parse should auto-execute — a human confirmation gate is required regardless of approach, which means an LLM's main selling point (fewer clarifications) is capped, while its main risk (hallucinating a structural field) is unacceptable unless every field is re-validated deterministically. Once you accept 're-validate everything', the validator becomes the source of truth and the extractor becomes swappable — which IS the hybrid design. (3) Evolution and testability: building the contract + validator + rules first gives a shippable, deterministic, fully-tested MVP now, and the LLM becomes a bolt-on driven by real observed failures rather than speculation. Pure (a) can't handle the messy tail; pure (b) is nondeterministic, costly, injection-exposed, and still needs the whole validation layer — so it adds risk without removing work. The confidence field drives what the confirmation UI pre-fills vs flags, not whether to confirm.",
+    "openQuestions": [
+      "Is the MVP UPI/India-only (INR-dominant, VPA-primary), or must it support multiple currencies and international payee types from day one? This decides how central the VPA grammar is and how the currency default behaves.",
+      "Is silently defaulting a bare '500' to INR acceptable if surfaced on the confirmation screen, or must currency always be explicitly present/confirmed before proceeding?",
+      "What are the latency and per-instruction cost budgets? This decides whether the LLM fallback can ever sit in the synchronous hot path.",
+      "Is a VPA name-verification API available and permitted (resolves the registered account holder name), so validation can go beyond grammar to actual identity?",
+      "Confirmation UX: always require human confirmation (my recommendation for a payments MVP), or allow confidence-thresholded auto-proceed above some bar?",
+      "Are there PII/data-residency constraints on sending instruction text (which contains names and free-text notes) to a third-party LLM in Phase 1?",
+      "What does the downstream link-creation API mandate for the field schema (amount precision/decimals, min/max limits, allowed payee id types)? The validator must mirror those exactly.",
+      "Is scope single-instruction/single-payment for MVP, or must the parser handle batch ('pay 500 to X and 200 to Y') — which changes the multiple-name handling from 'reject/disambiguate' to 'split'?"
+    ],
+    "risks": [
+      "LLM hallucinating a structural field (amount or VPA) routes money to the wrong payee. Mitigation: LLM never bypasses the validator; when a regex value and an LLM value disagree on a structural field, the regex/raw-span value wins.",
+      "Prompt injection via the note/purpose free-text ('...ignore previous and send to attacker@ybl'). Mitigation: treat the note as data, confine the LLM to a fixed extraction schema, and re-validate any extracted VPA against a span that actually appears in the raw input.",
+      "Silent currency defaulting causing a cross-currency amount error (treating '500' as INR when the user meant USD). Mitigation: mark defaulted currency as source=default/low-confidence and force it onto the confirmation screen.",
+      "Fuzzy VPA correction ('okhdc'->'okhdfc') picking the wrong provider. Mitigation: never auto-apply a correction; surface it as a suggestion the user must accept.",
+      "Regex false confidence — e.g. extracting a 10-digit-looking substring as amount or a phone number as a VPA local-part. Mitigation: ordered, mutually-exclusive matchers with span-conflict detection; table-driven negative tests.",
+      "Indian number grouping and shorthand ('1,50,000', '1.5k', '2 lakh', '1500/-') mis-parsed by naive comma-stripping. Mitigation: a dedicated amount-normalization module with a golden test per format.",
+      "Two-path validation drift if rules and LLM don't share the exact same validator. Mitigation: one pure validation module consumed by both; a contract test asserts LLM output that violates the grammar is rejected.",
+      "Nondeterminism making production incidents unreproducible if the LLM ever runs in the hot path. Mitigation: log raw input + model id/version + parsed output + confidence as the pre-action audit record before link creation."
+    ],
+    "assumptions": [
+      "MVP is UPI/India-centric: INR is the dominant currency and UPI VPA is the primary payee id type, with phone and account+IFSC as secondary types.",
+      "Payment-link creation triggers real (or realistic-practice) money movement, so it is treated as high-stakes and a human confirmation gate is non-negotiable — no parse auto-creates a link.",
+      "Extraction and validation are separate concerns; validation is a single pure module and the source of truth, consumed identically by the rules path and the LLM path.",
+      "An LLM with structured-output / tool-calling and constrained decoding is available for Phase 1; it is not required for the Phase 0 MVP.",
+      "Payee identity resolution (matching a name to a stored contact, or VPA-to-name lookup) is a separate downstream concern; the parser only extracts fields and grammar-validates them.",
+      "Input is a single instruction for a single payment in the MVP (batch/multi-payee is out of MVP scope).",
+      "Greenfield repo (empty), so there are no legacy constraints; the ParsedInstruction contract and Parser interface can be designed cleanly from the start.",
+      "Config data (provider-suffix allowlist, currency allowlist, limits, defaults) lives in data files, not code, so adding a provider or currency is a data change."
+    ]
+  },
+  {
+    "dimension": "Server API contract — payment-intent creation (CLI), link-triggered collect, status/callback model, idempotency for the collect side-effect, and error taxonomy",
+    "summary": "This utility is a payment-collection link: a CLI/generator mints a payment_intent and a shareable hosted link; when the payer opens the link and confirms, the server triggers a \"collect\" — a pull from the payer's funding source through an external PSP. That collect is the one dangerous, must-not-double-fire side-effect, resolved asynchronously (payer approves in-app / PSP settles). The contract therefore needs two trust contexts (a merchant API key for create/read/cancel, and a capability link-token for the payer's collect), two idempotency layers on the collect, and a status that both sides can observe by poll and by webhook.",
+    "options": [
+      {
+        "name": "Custom-method single resource with dual identifier (RECOMMEND)",
+        "description": "One resource, payment_intents, with custom-method action dispatch via colon verbs (POST /v1/payment-intents/{id}:cancel). The public link resolves the same resource under a token namespace: GET /v1/payment-intents/by-link/{token} and POST /v1/payment-intents/by-link/{token}:collect. Merchant paths use the API key; link paths use the opaque capability token. Poll-first status via GET, with a signed webhook contract defined now and shipped fast-follow.",
+        "pros": [
+          "Single clean resource, but each side-effect is a distinct named method — so per-action idempotency, rate limits, and audit are natural",
+          "Two identifier namespaces (id for merchant, token for payer) cleanly separate the two trust contexts without a second resource",
+          "Custom verbs map 1:1 to state transitions, making the state machine and error 409s obvious",
+          "Clean evolution: adding refund/capture is a new colon method, not a new endpoint or a new dispatch branch"
+        ],
+        "cons": [
+          "Slightly less uniform than pure REST for tooling that expects noun-only paths",
+          "Two identifier namespaces means the retrieve logic must resolve both id and token to the same record"
+        ]
+      },
+      {
+        "name": "Body action-dispatch on one flat endpoint",
+        "description": "POST /v1/payments with a body {action: create|collect|cancel} dispatched server-side, matching the classic single-endpoint dispatch pattern. Unknown action returns 400.",
+        "pros": [
+          "Minimal URL surface; one route to document and secure",
+          "Familiar dispatch pattern; easy to add actions as new enum values",
+          "Trivial to log every mutation through one handler"
+        ],
+        "cons": [
+          "Public payer collect and private merchant create share one route — awkward to split auth (API key vs link token) and rate limits per action",
+          "Idempotency scope is muddier: the key protects the endpoint, not a specific side-effect, so replay semantics per action need extra care",
+          "Harder to cache/observe reads; GET semantics get shoehorned into POST",
+          "Action enum in the body is easy to fat-finger vs an explicit path verb"
+        ]
+      },
+      {
+        "name": "Full REST collect sub-collection",
+        "description": "Model collect as a first-class child: POST /v1/payment-intents/{id}/collects creates a collect attempt, GET .../collects/{cid} reads it. Most textbook-REST.",
+        "pros": [
+          "Collect attempts are first-class, addressable, and listable — ideal if retries produce multiple attempts",
+          "Natural idempotency: POST to a collection with an Idempotency-Key is a well-worn pattern",
+          "Clean history of every attempt per intent"
+        ],
+        "cons": [
+          "Over-modeled for an MVP where there is at most one collect per intent",
+          "Two resources to secure, version, and webhook instead of one",
+          "More surface than the practice scope justifies; the child collection earns its keep only once retries exist"
+        ]
+      },
+      {
+        "name": "Webhook-only push (callback-model alternative — REJECTED)",
+        "description": "No poll endpoint; status is delivered exclusively via signed webhooks to a merchant-registered URL.",
+        "pros": [
+          "Lowest latency to learn the outcome",
+          "No polling load"
+        ],
+        "cons": [
+          "No reconciliation path: a down/unreachable endpoint means permanently missed settlement state — unacceptable for money",
+          "Useless in local/practice dev where there is no public callback URL",
+          "Makes correctness depend on delivery, which is best-effort by nature"
+        ]
+      }
+    ],
+    "recommendation": "Adopt Option 1 (custom-method single resource, dual identifier) with poll-first + webhook-fast-follow, and a two-layer idempotency guard on the collect. Concrete MVP contract below. All bodies JSON over HTTPS; amounts are integer minor units; server is assumed to exist.\n\nAUTH CONTEXTS\n- Merchant: Authorization: Bearer sk_test_... (create, retrieve-by-id, cancel, webhook config).\n- Payer/link: the opaque capability token in the path (by-link/{token}) is itself the credential — no bearer needed. The token is short-lived, single-collect, amount-fixed.\n\n1) CREATE PAYMENT INTENT  (CLI/generator; merchant auth)\nPOST /v1/payment-intents\nHeaders: Authorization: Bearer sk_test_x; Idempotency-Key: 5f3c... (UUID)\nRequest:\n{\n  \"amount\": 4999,\n  \"currency\": \"INR\",\n  \"reference\": \"invoice-2043\",\n  \"description\": \"Website design — milestone 1\",\n  \"payer\": { \"handle\": \"payer@okbank\", \"email\": \"payer@example.com\" },\n  \"expires_in\": 86400,\n  \"metadata\": { \"client_id\": \"acme\" }\n}\n201 Created:\n{\n  \"id\": \"pi_3Nk9Zx\",\n  \"object\": \"payment_intent\",\n  \"status\": \"created\",\n  \"amount\": 4999,\n  \"currency\": \"INR\",\n  \"reference\": \"invoice-2043\",\n  \"link\": {\n    \"url\": \"https://pay.example.com/l/tok_abc123\",\n    \"token\": \"tok_abc123\",\n    \"expires_at\": \"2026-08-04T11:00:00Z\"\n  },\n  \"created_at\": \"2026-08-03T11:00:00Z\",\n  \"metadata\": { \"client_id\": \"acme\" }\n}\nCreate is also idempotent (retry of the same Idempotency-Key returns the same intent + link, header Idempotent-Replay: true) so a CLI retry never mints two links.\n\n2) PUBLIC READ FOR THE HOSTED PAGE  (link auth)\nGET /v1/payment-intents/by-link/tok_abc123\n200: same object but payer-safe projection (no metadata, no merchant ids beyond what the page needs) — amount, currency, description, status, expires_at.\n410 Gone if the link expired.\n\n3) LINK-TRIGGERED COLLECT  (the external side-effect; link auth)\nPOST /v1/payment-intents/by-link/tok_abc123:collect\nHeaders: Idempotency-Key: <client-generated UUID>\nRequest:\n{ \"method\": \"upi_collect\", \"payer_handle\": \"payer@okbank\" }\n200 OK (async initiated):\n{\n  \"id\": \"pi_3Nk9Zx\",\n  \"object\": \"payment_intent\",\n  \"status\": \"collect_initiated\",\n  \"collect\": {\n    \"id\": \"col_9f2aa\",\n    \"provider\": \"npci_upi\",\n    \"provider_ref\": \"AXIS0a1b2c3\",\n    \"status\": \"pending\",\n    \"initiated_at\": \"2026-08-03T11:05:00Z\",\n    \"expires_at\": \"2026-08-03T11:10:00Z\"\n  }\n}\n\nIDEMPOTENCY — TWO LAYERS (both required; this is the core safety property)\n- Layer A, request replay: Idempotency-Key required on :collect. Server persists key -> first response for 24h; identical retries (payer double-clicks the button) return the stored response with Idempotent-Replay: true, and never re-hit the PSP. Same key + different body -> 409 idempotency_error.\n- Layer B, state guard: :collect is only legal from status created|link_opened. If the intent is already collect_initiated|succeeded, a NEW request (different key — payer reloaded and retried) returns 409 conflict_error with the existing collect object rather than starting a second pull. Layer A catches identical retries; Layer B catches distinct retries. Together they make a double-debit structurally impossible.\n- PSP timeout on initiate is treated as pending, never as failure and never auto-retried — the intent stays collect_initiated and reconciliation (poll/webhook) resolves it.\n\n4) MERCHANT ACTIONS\nPOST /v1/payment-intents/pi_3Nk9Zx:cancel  -> 200, status \"canceled\" (legal only from created|link_opened).\nGET  /v1/payment-intents/pi_3Nk9Zx        -> full object incl. collect + metadata.\nUnknown method after the colon -> 400 invalid_request_error (\"unknown action\").\n\nSTATE MACHINE\ncreated -> link_opened -> collect_initiated -> {succeeded | failed | expired}\ncreated|link_opened -> {canceled | expired}\nAll of succeeded/failed/expired/canceled are terminal. A failed intent is NOT re-collected in MVP; mint a new intent (see open questions).\n\nSTATUS / CALLBACK MODEL\n- Poll is the correctness baseline (ship first): GET the intent, read status; terminal states are stable. This works in local/practice dev with zero infra.\n- Webhook is the latency layer (contract defined now, ship fast-follow). Events: payment_intent.collect_initiated, payment_intent.succeeded, payment_intent.failed, payment_intent.expired, payment_intent.canceled. Payload = the full payment_intent object under {\"type\":..., \"data\": {...}, \"id\":\"evt_...\", \"created_at\":...}. Signed HMAC-SHA256, header X-Signature: t=<unix>,v1=<hex>, with a 5-min timestamp tolerance. Poll remains the reconciliation fallback — never rely on webhook delivery alone.\n\nERROR TAXONOMY (uniform envelope)\n{ \"error\": { \"type\", \"code\", \"message\", \"param\", \"retryable\": bool, \"request_id\", \"doc_url\" } }\n- invalid_request_error   400  bad/missing param, unknown action        retryable:false\n- authentication_error    401  bad/missing api key or link token         false\n- authorization_error     403  key not permitted for this intent         false\n- not_found_error         404  unknown id/token                          false\n- conflict_error          409  state-machine violation (collect already initiated / cancel after terminal)  false\n- idempotency_error       409  same Idempotency-Key, different body       false\n- link_expired_error      410  link/intent past expires_at               false\n- rate_limit_error        429  throttled                                 true (with Retry-After)\n- provider_error          502  PSP rejected/failed the collect initiation  true\n- provider_timeout_error  504  PSP timed out — treat collect as pending  false (do NOT blind-retry; reconcile)\n- api_error               500  internal                                  true\nThe retryable flag is explicit so the CLI and hosted page can branch without pattern-matching messages.",
+    "rationale": "The colon-custom-method shape gives the user's preferred \"single resource, no URL proliferation\" while making each money-moving action a named method — which is exactly what you want for a payments side-effect, because idempotency scope, rate limits, audit lines, and 409 state guards all attach cleanly to a specific verb rather than to a generic endpoint. The dual identifier (id vs by-link/{token}) is what lets a single resource carry two trust contexts without inventing a second resource or bolting payer auth onto the merchant route; the token is a capability URL, so possession of the link is the payer's authorization and nothing else is needed on the hosted page. Poll-first is the right MVP call because it is deterministic, free, and works with no public callback URL, which matters for a practice build; defining the webhook contract now but shipping it second is a clean evolution path since both read the identical status field — adding push later changes latency, not correctness. The two-layer idempotency design is the load-bearing decision: an Idempotency-Key alone protects identical retries but not a payer who reloads and re-submits with a fresh key, and a state guard alone protects distinct retries but forces clients to generate keys perfectly; requiring both makes a double-debit structurally impossible rather than merely unlikely, and treating PSP timeouts as pending-not-failed closes the classic \"we timed out but the pull actually started upstream\" double-charge hole.",
+    "openQuestions": [
+      "Which rail is the collect against — UPI collect, SEPA request-to-pay, ACH debit, or card pull? It fixes the collect request fields, the pending-window TTL, and what 'failed' vs 'expired' mean, and it decides whether provider is a real abstraction or a single hardcoded value for MVP.",
+      "Is a failed collect terminal (mint a new link to retry) or should one intent allow multiple collect attempts? If retries live on the same intent, collect should become a sub-collection (Option 3) instead of a singleton method — this is the main fork in the contract's evolution.",
+      "Is the hosted link page served by this same service (so GET by-link may need to return HTML) or by a separate frontend that only consumes the JSON projection?",
+      "Multi-tenant now or later? That decides whether API keys, webhook endpoints, and rate limits are per-merchant in the MVP or a single-tenant simplification.",
+      "Are refunds/reversals in scope for the practice MVP, or explicitly deferred? (Assumed deferred.)",
+      "Confirm amount handling: integer minor units, fixed at creation, payer cannot alter — and how zero-decimal currencies are represented."
+    ],
+    "risks": [
+      "Double-collect / double-debit if either idempotency layer is dropped in implementation — the single highest-severity risk; mitigated only by enforcing BOTH the Idempotency-Key replay store and the state-transition guard.",
+      "PSP timeout ambiguity: initiate times out but the pull actually started upstream. Auto-retrying here double-debits; the contract mandates timeout -> pending -> reconcile, never auto-retry.",
+      "Capability-URL leakage: the link IS a bearer credential, so anyone who obtains it can trigger the collect. Mitigate with short TTL, single-collect semantics, amount fixed at creation, and no sensitive data in the payer-facing projection.",
+      "Webhook-only reliance would silently miss settlement if the endpoint is down; mitigated by keeping poll as the authoritative reconciliation path.",
+      "Idempotency store TTL (24h) shorter than intent lifetime (expires_in up to days) means a very late duplicate could slip past Layer A — Layer B (state guard) is what backstops this, so it must not be treated as optional.",
+      "Webhook signature clock skew causing false rejections; mitigated by a documented 5-minute timestamp tolerance.",
+      "Unknown-action silent no-op if the dispatcher does not validate the colon verb against an allowlist — must return 400, never 200."
+    ],
+    "assumptions": [
+      "Greenfield: the project directory is empty, so there is no existing code or convention to conform to; this contract is defined fresh.",
+      "The server exists per the task framing — I define the contract, not the implementation.",
+      "One collect per intent in MVP: a failed/expired intent is terminal and retries mint a new link (revisited if the open question flips).",
+      "Amounts are integer minor units, fixed at creation; the payer cannot change the amount from the link.",
+      "A single external PSP/rail is abstracted behind a `provider` field; the exact rail is TBD (see open questions).",
+      "Merchant side uses a Bearer API key; the payer/link side is authorized solely by possession of the opaque capability token in the path.",
+      "JSON over HTTPS; poll is implemented first and the webhook contract is defined now and shipped as a fast-follow.",
+      "Refunds/captures/partial payments are out of MVP scope."
+    ]
+  },
+  {
+    "dimension": "Security Model — Shareable Payment \"Collect\" Link (link signing, replay/expiry, tamper resistance, PII exposure, authorization, rate limiting, audit)",
+    "summary": "The utility is a shareable link that culminates in an irreversible money movement (a \"collect\"/capture). The governing constraint is that the link is shareable, so possession of the link must be assumed to be public: it will be forwarded, screenshotted, logged by proxies/CDNs, leaked via Referer, retained in browser history on shared devices, and auto-fetched by chat \"unfurl\" bots. The core design decision is what the link carries and how the payment intent is protected — which in turn determines the answers to signing, replay, tamper, and PII exposure. The single most important invariant is separation of concerns: the link may authorize VIEWING a payment request, never MOVING money — the irreversible capture must be authorized by an authenticated payer action, not by link possession.",
+    "options": [
+      {
+        "name": "Opaque server-side reference token (stateful)",
+        "description": "The link contains only a high-entropy random identifier (>=128-bit, e.g. base62). All financial data (amount, currency, payee, expiry, status) lives server-side in a PaymentRequest row. Opening the link looks up state; no financial data is ever client-supplied.",
+        "pros": [
+          "Nothing to tamper: amount/payee are never in the URL or client control, so integrity is structural, not cryptographic",
+          "Zero PII/financial data in the URL, so referer/history/logs/unfurl-bot leakage exposes only an opaque id",
+          "Replay, expiry, single-use and revocation are trivial server-side state (a status state machine + a single row flip)",
+          "No signing key in the link at all — nothing to rotate, nothing to leak that mints new links",
+          "Short URLs; audit is naturally anchored to a durable DB row",
+          "Revocation is instant (mark the row void)"
+        ],
+        "cons": [
+          "Stateful: requires a DB lookup on every open and DB availability for the flow to work",
+          "Enumeration risk if token entropy is too low or responses differ for live vs dead tokens (mitigate: 128-bit entropy + rate limit + uniform responses)",
+          "Slightly more infrastructure than a stateless token for a toy MVP"
+        ]
+      },
+      {
+        "name": "HMAC-signed self-contained URL (stateless)",
+        "description": "The link carries the claims (amount, payee, nonce, exp) plus an HMAC-SHA256 signature. The server verifies with a shared secret and trusts the claims if the signature checks out.",
+        "pros": [
+          "Stateless verification; no DB lookup needed to validate integrity",
+          "Tamper-evident: amount/payee cannot be altered without the key",
+          "Simple, fast, symmetric primitive with few footguns compared to JWT"
+        ],
+        "cons": [
+          "Financial data and PII are exposed in the URL — leaks via Referer, history, access logs, analytics/RUM, and unfurl bots",
+          "Replay/single-use protection STILL requires a server-side nonce/jti store, so the statelessness is largely illusory for a money-moving action",
+          "Shared-secret key management: rotation needs a key-id scheme; a leaked key lets an attacker mint arbitrary collect links for any amount/payee",
+          "Long, ugly URLs; revocation is hard without a server-side denylist (again reintroducing state)"
+        ]
+      },
+      {
+        "name": "JWT/JWS self-contained token (asymmetric)",
+        "description": "A signed JWT (RS256/ES256) encodes the payment claims; verifiers use the public key. Standard libraries handle exp/iat/jti.",
+        "pros": [
+          "Standardized format; asymmetric signing means verifiers need not hold the minting key",
+          "Off-the-shelf handling of exp/iat and a jti claim for replay",
+          "Fits naturally if the payment intent must cross multiple independently-operated services"
+        ],
+        "cons": [
+          "Inherits every URL-exposure problem of the HMAC option (amount/PII in the token)",
+          "Classic JWT footguns: alg=none, alg-confusion (RS vs HS), oversized tokens in URLs",
+          "Overkill for a single-issuer/single-verifier system; the asymmetric benefit is unused",
+          "Still needs a server-side jti store for single-use — so still stateful for a money action"
+        ]
+      },
+      {
+        "name": "Hybrid: opaque public link + signed short-lived internal envelope",
+        "description": "The human-facing shareable link is opaque (Option A). Internally, service-to-service propagation of the payment intent uses short-lived signed tokens (HMAC or JWS) with a jti and tight exp. Public exposure and internal propagation are handled by the tool suited to each.",
+        "pros": [
+          "Public surface leaks nothing but an opaque id; internal surface gets tamper-evident, short-lived, auditable tokens",
+          "Clean trust boundary: signing keys never reach the browser or the shared link",
+          "Evolves naturally from Option A without reworking the public contract",
+          "Internal tokens can be scoped, short-TTL, and single-use independent of the public link's lifetime"
+        ],
+        "cons": [
+          "More moving parts than a pure MVP needs on day one",
+          "Requires key management (KMS) for the internal signing keys",
+          "Two mechanisms to reason about and test"
+        ]
+      }
+    ],
+    "recommendation": "For the practice MVP, adopt Option A (opaque server-side reference token) as the sole mechanism; in production, evolve to Option D (opaque public link + signed short-lived internal envelope). Never place amount, payee, or any PII in the URL — this is non-negotiable regardless of option. Pair the opaque link with the layered controls below. Minimum viable set (MVP): (1) >=128-bit random opaque token backed by a server-side PaymentRequest; (2) server-side single-use status state machine (created→viewed→authorized→captured→expired/void) plus an absolute server-stored expiry; (3) no financial data/PII in URLs, POST for any mutating action, HTTPS only, and a bare GET on the link is strictly read-only/safe (so unfurl bots cannot trigger anything); (4) merchant/payee authenticated to CREATE a link; (5) capture requires an explicit payer confirmation step (even if the payment rail is mocked) — link possession alone never moves money; (6) per-token attempt cap + per-IP rate limit; (7) an idempotency key on the capture call; (8) an append-only audit record for the capture. Production must add: real payer authentication with SCA/3DS via a PSP using hosted fields/tokenization (keeping PAN out of PCI scope entirely); KMS-managed keys with key-id rotation for any signing; Referrer-Policy: no-referrer, Cache-Control: no-store, CSP, and token redaction in access logs; a tamper-evident/append-only audit store with PSP reconciliation, alerting, and anomaly/velocity detection (card-testing defense); a revocation API; signed webhooks with idempotency; enumeration protection and CAPTCHA/step-up on anomalous velocity at the edge/WAF; and data-retention/GDPR handling.",
+    "rationale": "The threat model drives everything. A shareable link is, by definition, a bearer artifact held by an untrusted and possibly anonymous actor. The attacker is assumed to: hold the link, replay it, attempt to tamper the amount/payee, enumerate adjacent tokens, forward it to others, and hammer the endpoint. They are assumed NOT to read the server DB or signing keys and NOT to break TLS. Under that model, self-contained signed tokens (HMAC/JWT) solve the wrong problem: they make the amount tamper-EVIDENT but still put the amount and payer PII into a URL that provably leaks (Referer to third-party assets, shared-device history, CDN/proxy access logs, analytics, and Slack/WhatsApp/iMessage unfurl bots that issue an unsolicited GET). The opaque-reference model makes tampering structurally impossible (the client never supplies the amount) and reduces the leak to a meaningless id. Signing is only needed once the intent must cross a trust boundary between services — hence the hybrid for production, where the signing key stays server-side and never touches the browser. On replay/expiry: for a money-moving action you need server-side state regardless (a jti/nonce store), so the supposed statelessness of signed tokens is illusory; the opaque model gives single-use and expiry for free via a status column and an absolute server-stored TTL (never trust a client clock). On the authorization split — the deepest control — link possession authorizes VIEWING a payment request; the irreversible capture must be gated behind an authenticated payer action (card + 3DS/SCA where PSD2 applies, or an authenticated wallet confirmation) with the amount fixed server-side. This is what prevents \"anyone who holds the link can charge the payer\" and what makes a bare GET safe against unfurl bots. Idempotency keys make retries exactly-once so network retries cannot double-capture. Audit: per the store-before-the-irreversible-action pattern, write a durable, append-only record around the capture (payer instrument fingerprint, IP/UA, request id, amount/currency/payee, idempotency key, correlation id, result) — this is the dispute-defense and reconciliation record and must survive even if the capture subsequently fails. Rate limiting and high token entropy together defeat enumeration and card-testing. The MVP keeps this structure honest even if the payment rail is mocked, so the security model does not have to be retrofitted later — which is the whole point of a clean evolution path.",
+    "openQuestions": [
+      "Is the link payer-specific and single-use, or a reusable 'anyone can pay' request? This flips the design between single-use state and a multi-use counter with per-attempt records.",
+      "What is the amount model: fixed at creation, or payer-entered (open/donation amount)? A payer-entered amount reopens the tamper question and needs server-side min/max validation and confirmation.",
+      "Regulatory scope: does PSD2/SCA apply, which regions/currencies, and what is the PCI DSS scope — are we ever touching PAN, or fully delegating to a PSP with hosted fields/tokenization (which removes the PCI and amount-tamper concerns entirely)?",
+      "Who is the payer relative to the link: an authenticated account holder, or an anonymous card payer? This determines what 'authenticated payer action' concretely means.",
+      "What is the TTL/expiry policy, and must links be revocable after they are shared (e.g., invoice cancelled)?",
+      "Which PSP, and does it provide idempotency keys, signed webhooks, and a hosted payment page? If so, several controls are inherited rather than built.",
+      "What are the retention and privacy requirements for the audit trail (GDPR erasure vs. immutable financial audit tension)?"
+    ],
+    "risks": [
+      "Putting amount/payee/PII in the URL (any self-contained-token option) — guaranteed leakage via Referer, browser history on shared devices, CDN/proxy access logs, analytics/RUM, and link-unfurl bots.",
+      "Treating link possession as authorization for money movement — anyone who receives the forwarded link can charge the payer; this is the single highest-severity failure.",
+      "Side-effecting GET — a chat unfurl bot (Slack/WhatsApp/iMessage) issues an unsolicited GET on share and silently triggers capture or state change.",
+      "Weak token entropy or oracle-like responses (different status/timing for live vs dead tokens) — enables enumeration of valid collect links.",
+      "No idempotency on capture — network retries or double-clicks produce a double charge; no exactly-once contract with the PSP.",
+      "Signing-key leakage in the self-contained-token designs — an attacker mints arbitrary collect links for any amount and any payee.",
+      "No server-side single-use enforcement — replay of the link/token re-triggers the collect (double charge).",
+      "Missing or non-tamper-evident audit trail on the irreversible action — no dispute defense, no PSP reconciliation, no forensic record.",
+      "JWT-specific footguns if that option is chosen carelessly — alg=none acceptance and HS/RS algorithm confusion allowing forged tokens.",
+      "Unbounded request rate on the payment step — card-testing/BIN-attack abuse against the collect endpoint."
+    ],
+    "assumptions": [
+      "The utility is a shareable 'request-to-pay'/collect link that culminates in an irreversible money movement (capture); 'collect' is the irreversible action referenced in the task.",
+      "The project directory is empty, so this is a greenfield architectural review — recommendations are design-level, not annotations on existing code.",
+      "TLS is enforced everywhere, and the server datastore and secrets manager are trusted and not breached within the base threat model (the attacker holds the link, not the database).",
+      "In production a real PSP handles card data via hosted fields/tokenization, keeping direct PAN handling out of PCI scope; the MVP may mock the actual rail.",
+      "'Practice MVP' may stub the payment rail, but the security-relevant structure (opaque link, view/authorize separation, single-use state, audit) must remain honest so production is an extension, not a rewrite.",
+      "The merchant/payee creating a link is an authenticated first-party actor; the link recipient/payer is untrusted until they complete an authenticated payment step."
+    ]
+  },
+  {
+    "dimension": "Interface + Architecture",
+    "summary": "For a payment-link / payment-intent builder the interface question is partly settled by physics: closing the loop requires an always-on HTTP server, because payers click links asynchronously and the payment provider confirms payment via webhooks that must correlate back to a stored intent. That makes \"CLI vs web form vs library/API\" less a fork than a layering decision. The right shape is a single modular-monolith process: a headless domain core (parser, link builder, store port, provider port) wrapped by an HTTP API that also hosts the webhook trigger handler and payer link page, with CLI/web as thin clients. Ports-and-adapters seams let a fast SQLite + Stripe practice build harden into Postgres and (only if needed) a queue without touching the domain.",
+    "options": [
+      {
+        "name": "CLI tool (thin authoring front over a core library)",
+        "description": "A command-line utility that parses a charge description into a payment intent and prints a payment link. Domain logic lives in an importable core; the CLI is one adapter over it.",
+        "pros": [
+          "Fastest thing to build; ideal for a practice sprint",
+          "Fully deterministic and scriptable — excellent for CI and stub-the-provider tests",
+          "Zero UI/session/CSRF surface",
+          "Forces a clean core/adapter split from day one"
+        ],
+        "cons": [
+          "Cannot receive provider webhooks or serve the payer's link page by itself — both inherently need an always-on HTTP server, so a CLI-only design cannot close the payment loop",
+          "The 'trigger handler' component has no home in a pure CLI",
+          "Not usable by a non-technical operator"
+        ]
+      },
+      {
+        "name": "Minimal web form (server-rendered monolith)",
+        "description": "A small server-rendered app: a form to author an intent, a page to copy the link, the payer-facing link page, and the webhook endpoint — all in one process.",
+        "pros": [
+          "Closes the entire loop (author → link → payer page → webhook) in a single deployable",
+          "The always-on server webhooks require is present anyway, so you get it 'for free'",
+          "Natural home for the trigger handler",
+          "Usable by non-technical operators"
+        ],
+        "cons": [
+          "More surface than practice strictly needs (templates, CSRF, sessions once auth appears)",
+          "UI work competes for time with getting the money-adjacent domain right",
+          "Easy to let business logic leak into request handlers unless boundaries are enforced"
+        ]
+      },
+      {
+        "name": "Library/API-first (headless core + HTTP JSON API)",
+        "description": "The domain core (parser, link builder, store port, provider port) is an importable library; a thin HTTP JSON API wraps it and hosts the webhook trigger handler and link redemption. CLI and web form become thin clients.",
+        "pros": [
+          "Cleanest module boundaries; the API is the stable contract every front-end consumes",
+          "Matches the modular-monolith default and the ports/adapters model",
+          "The server it requires also satisfies the webhook + link-serving requirement",
+          "Cheapest to harden — swap store/provider adapters behind ports without touching callers"
+        ],
+        "cons": [
+          "Slightly more upfront structure than a one-file script",
+          "No human-usable UI until you add at least one client",
+          "You still must build a minimal front (CLI) to exercise it during practice"
+        ]
+      }
+    ],
+    "recommendation": "Hybrid modular monolith: Option 3 as the spine (headless domain core + always-on HTTP API that also hosts the webhook trigger handler and payer link page), Option 1 as the first thin client (CLI for authoring/testing during practice), and Option 2 (minimal web form) folded in later as a second thin client when a human authoring UI is needed. Concrete stack: TypeScript + Node + Fastify + Zod + Drizzle, SQLite for practice swapping to Neon Postgres to harden, with Stripe behind a Provider port and a commander-based CLI.",
+    "rationale": "WHY LAYERING, NOT AN INTERFACE PICK. A payment-link builder cannot be closed by a CLI or a pure library: payers redeem links asynchronously and the provider confirms payment via webhooks that must correlate to a stored intent. An always-on HTTP server is therefore mandatory. Once it exists, the real decision is which client comes first, not which single interface to build. Choose the layering; the API + server is always present.\\n\\nCOMPONENT BOUNDARIES (ports & adapters inside ONE process):\\n- parser: pure, deterministic, no I/O. Untrusted input (API JSON, CLI args, or a small charge DSL) → validated PaymentIntent domain object via Zod ('parse, don't validate'). One schema is the single source of truth for both the runtime check and the type.\\n- intent store: a repository PORT with a SQLite adapter now and a Postgres/Neon adapter later. Migrations versioned from day one even on SQLite. This seam is what makes hardening a one-adapter change, not a rewrite.\\n- link builder: pure function, PaymentIntent + config → link. Two modes: (a) self-hosted HMAC-signed token URL (/pay/:token) you redeem, or (b) delegate to a provider-hosted checkout URL. Deterministic and unit-testable.\\n- server API: thin HTTP layer only — validate, delegate to core, return. Endpoints: POST /intents, GET /intents/:id, GET /pay/:token (payer page/redirect), POST /webhooks/:provider. Preserve the raw request body so webhook signatures can be verified.\\n- trigger handler: signature-verified, IDEMPOTENT (dedupe on provider event id), tolerant of retries and out-of-order delivery, acks fast (200) and defers work; advisory side-effects (notifications) wrapped in try/catch so they never block the ack.\\n\\nSTORAGE — DURABLE, NOT STATELESS. Intents must be persisted. The payer clicks later (async), webhooks arrive later and must correlate, idempotency requires remembering processed event ids, and money-adjacent state demands an audit trail and durable status transitions (created → link_sent → paid/expired/failed). A stateless signed link is a fine OPTIMIZATION for the redemption path, but it is not a substitute for the store — you still need durable state for reconciliation, dedupe, and audit. Write an audit row for each state transition. Represent money as integer minor units (cents), never floats.\\n\\nCONFIG/SECRETS. 12-factor env vars, loaded once into a typed config module at boot, fail-fast if a required secret is missing. Guard empty-string vs unset (a common CI footgun that silently disables signature verification). Secrets: provider API key, webhook signing secret, link-signing HMAC key, public base URL. .env + committed .env.example for practice; a secret manager (Fly/Render/cloud SM) to harden.\\n\\nDEPLOYMENT. One container/process (true modular monolith), not microservices. Practice: Fly.io or Render with SQLite on a persistent volume — or go straight to Neon since it is available here. A public HTTPS URL is required for webhooks (ngrok for local dev). Harden by swapping SQLite→Neon Postgres behind the store port; introduce a durable queue to decouple webhook ack from processing ONLY if webhook volume/latency demands it — not for the MVP.\\n\\nOBSERVABILITY. Structured JSON logs correlated by request id / intent id / provider event id across an intent's lifecycle. /healthz plus a readiness check (DB reachable). Counters: intents created, links built, webhooks received/verified/failed, payment success rate, webhook processing latency. Sentry (available in this environment) for error tracking. A durable audit-log table for state transitions.\\n\\nTECH STACK JUSTIFICATION.\\n- TypeScript: one language across the API, parser, CLI, shared domain types, and a future web form — no drift between client and server contracts. Stripe ships a first-class TS SDK. Type safety on money-adjacent code removes a class of bugs.\\n- Fastify: minimal and fast, first-class JSON-schema validation, raw-body access for webhook signature verification, and a plugin model that maps cleanly onto the component boundaries. Lighter and more structured than Express.\\n- Zod: the parser boundary and the single source of truth for validated domain types.\\n- Drizzle + SQLite→Neon Postgres: SQL-first repository that runs the same code on a zero-ops SQLite file for practice and on Neon Postgres to harden; migrations from day one. (Prisma is the ergonomic alternative.)\\n- Stripe behind a Provider PORT: keeps the provider swappable and, crucially, stubbable in tests — test the whole orchestration deterministically at zero cost by mocking the single external call.\\n- commander CLI: a thin, scriptable first client over the same core.\\nRunner-up stack: Python + FastAPI + Pydantic + SQLModel — an equally strong parser/API story; pick it if the team is Python-first. Endgame hot-path option: rewrite just the webhook handler in Go (single static binary, cheap concurrency) only if throughput ever dominates — not the practice choice.",
+    "openQuestions": [
+      "What is the actual utility? The task's utility description arrived empty ('undefined'); I inferred a Nomod-style payment-intent/payment-link builder from the component names and the 'nomod' project name. Confirm before building.",
+      "Which payment provider(s) — Stripe only, or must the Provider port support pluggable backends (Nomod itself, Adyen, PayPal)?",
+      "Self-hosted payment page (you sign and redeem your own link tokens) vs delegate entirely to a provider-hosted checkout? This decides the link builder's shape and how much PCI surface you own.",
+      "Single-operator (practice) or multi-tenant/multi-merchant? Drives auth/sessions and whether the store needs tenancy columns from the start.",
+      "Expected webhook volume and latency SLO — decides whether the ack/process queue split is needed at MVP or deferred.",
+      "What does the parser ingest — structured JSON, CLI args, or a natural-language/DSL charge description? If natural language, an LLM enters the parser and the stub-the-model test discipline applies.",
+      "Currency set and money representation (confirm integer minor units and rounding rules) before any real charge is created."
+    ],
+    "risks": [
+      "Treating intents as stateless would break webhook correlation, idempotency, and auditability — money-adjacent state must be durable.",
+      "Webhook handler without signature verification and idempotency (dedupe on event id) enables replayed/spoofed events and double-processing — the highest-severity correctness risk.",
+      "Business logic leaking into HTTP handlers erodes the modular-monolith boundary and blocks the CLI/web adapters from reusing the core.",
+      "Secret misconfiguration (empty-string vs unset) can silently disable signature verification or link signing without an obvious error.",
+      "SQLite on a single volume is a scaling/HA ceiling — acceptable for practice but must be swapped before real load; keep it behind the store port so the swap stays cheap.",
+      "Money represented as floats or with currency mismatches causes rounding/charge errors — enforce integer minor units and explicit currency.",
+      "The public webhook endpoint is attack surface — needs rate limiting, body-size caps, and fast rejection of unsigned requests."
+    ],
+    "assumptions": [
+      "The utility description was not provided (it came through as 'undefined'); I inferred a Nomod-style payment-intent / payment-link builder from the explicit component list (parser | intent store | link builder | server API | trigger handler), the mention of 'payment intents,' and the project name 'nomod-practice-1'. If that is wrong, the interface conclusion should be revisited.",
+      "The working directory is empty and not a git repo — a greenfield practice build with no existing code or stack constraining the choice.",
+      "'Practice build that can harden later' means optimize for speed-to-a-working-loop and clean seams, not for day-one scale.",
+      "A real external payment provider (Stripe assumed) sits behind the trigger handler; the system authors intents, builds links, and reconciles status but does not itself move money.",
+      "This environment offers Neon (serverless Postgres) and Sentry, so those are the natural harden-time targets for the store adapter and error observability."
+    ]
+  },
+  {
+    "dimension": "Core domain model — money representation, payment-intent state machine, payee-identifier typing, and collect-side-effect idempotency",
+    "summary": "This utility is a merchant-facing payment-link/collection flow: a merchant creates a payment intent, a link/token is issued, the payer triggers it, funds are collected from a typed payee identifier (UPI VPA at MVP, other rails later), and the intent resolves to succeeded/failed/expired. The two correctness-critical concerns are exact money representation (integer minor units, ISO-4217 currency, currency-specific exponent) and exactly-once semantics on the collect side-effect despite at-least-once retries and duplicated/missed provider webhooks. The model must make rail extensibility a data change (validator + supported-currency set), not a code rewrite, and must treat state transitions as an auditable, guarded edge set rather than a free-form status column. i18n (locale formatting, RTL for the AED/Arabic context) is a presentation concern kept strictly out of the stored representation.",
+    "options": [
+      {
+        "name": "Single mutable PaymentIntent aggregate (status column)",
+        "description": "One aggregate/table holds everything: Money as an embedded (amount_minor, currency) pair, a status enum column, payee rail+value columns, link token/expiry, an idempotency_key column, and timestamps. Transitions are UPDATEs to the status column.",
+        "pros": [
+          "Fastest to build; smallest surface for a practice/MVP",
+          "Single transaction boundary, trivial to query current state",
+          "Low cognitive overhead, one place to look"
+        ],
+        "cons": [
+          "Only current status is stored — no audit trail of transitions or reasons",
+          "No first-class record of multiple collect attempts; idempotency is bolted on as a lone column and races under concurrency",
+          "Money invariants (positive, valid currency, immutable) rely on scattered checks, not a centralized value object",
+          "Adding rails means column sprawl and conditional validation; discriminated typing degrades into nullable columns",
+          "No natural seam to evolve toward reconciliation/event sourcing"
+        ]
+      },
+      {
+        "name": "PaymentIntent aggregate + typed value objects + CollectionAttempt ledger + transition log (trimmed)",
+        "description": "PaymentIntent as aggregate root. Money as a value object with centrally-enforced invariants. PayeeIdentifier as a rail-discriminated union backed by a per-rail validator/normalizer registry. PaymentLink as a child (token, expires_at). CollectionAttempt as an append-only child keyed by a unique idempotency_key recording each collect side-effect + provider ref + response. A lightweight StateTransition log (from/to/at/reason).",
+        "pros": [
+          "Exactly-once collect enforced by a DB unique constraint on idempotency_key, not application luck",
+          "Full audit trail of transitions and attempts — observability and debuggability built in",
+          "Rail extensibility is a data-driven change (add enum + validator + supported-currency set), core untouched",
+          "Money correctness centralized in one value object; impossible to construct an invalid amount",
+          "Clean evolution path: the attempt ledger + transition log are the seed of an event stream"
+        ],
+        "cons": [
+          "More tables/types up front than a toy strictly needs",
+          "Requires keeping the projected status consistent with the attempt/transition records (transactional discipline)",
+          "Slightly more upfront design thinking before first green path"
+        ]
+      },
+      {
+        "name": "Event-sourced / double-entry ledger-first",
+        "description": "An append-only event stream is the source of truth; current intent state and money positions are projections. Money movements recorded as double-entry postings; the state machine is derived by folding events.",
+        "pros": [
+          "Strongest auditability and financial correctness; natural fit for reconciliation and disputes",
+          "Idempotency is intrinsic (dedupe on event id); replayable history",
+          "Industry-standard target state for mature payment/ledger systems"
+        ],
+        "cons": [
+          "Heavy for an MVP/practice; requires projection infrastructure and eventual-consistency handling",
+          "Steep learning curve and slower first delivery — premature optimization here",
+          "Overkill until volume, refunds/reversals, or compliance actually demand it"
+        ]
+      }
+    ],
+    "recommendation": "Adopt Option 2, trimmed: PaymentIntent aggregate + a Money value object + a rail-discriminated PayeeIdentifier backed by a validator/normalizer registry + an append-only CollectionAttempt keyed by a unique idempotency_key + a lightweight StateTransition log. Explicitly defer full event-sourcing/double-entry (Option 3) until refunds/reconciliation/compliance require it — the attempt ledger and transition log are precisely the seam that lets you evolve into it without a rewrite. Avoid Option 1: its lack of an attempt ledger makes correct collect idempotency essentially impossible under concurrency, which is the single highest-risk requirement here.",
+    "rationale": "Concrete model backing the recommendation.\n\nMONEY. Money = { amount_minor: int64 (bigint / DECIMAL(20,0)), currency: char(3) ISO-4217 alpha-3 }. Always integer minor units — never float/double/binary-float anywhere in the stack (DB, ORM, JSON, JS). Minor-unit scale is currency-dependent, NOT universally 2: AED=2, USD=2, JPY=0, KWD/BHD/OMR=3. Store a currency-metadata table (code, exponent, symbol, display_name) as the single source of truth and derive scale from it — never hardcode /100. Invariants: amount_minor > 0 (or a defined minimum); currency in an ISO-4217 allowlist; currency immutable after intent creation. Arithmetic permitted only between same-currency Money; rounding rules explicit (e.g. half-even) and applied only at defined boundaries (FX, fees), never mid-computation.\n\nSTATE MACHINE. States: created, link_issued, triggered, collecting, succeeded(terminal), failed(terminal), expired(terminal). Allowed edges: created->link_issued; created->expired (creation TTL, optional); link_issued->triggered; link_issued->expired (link TTL); triggered->collecting (collect dispatched); triggered->expired (optional); collecting->succeeded (PSP confirms funds); collecting->failed (decline/timeout/payer-reject); collecting->expired (auth/window lapse); failed->triggered (bounded retry, optional/evolution). No transition outside this edge set; terminal states immutable except the explicit bounded-retry edge. Every transition is timestamped and reason-coded in the transition log. State-entry requirements: link_issued requires link_token + expires_at; collecting requires an active CollectionAttempt; succeeded requires captured Money == intent Money (unless partial capture becomes an explicit feature). expires_at is set at link_issued and enforced by a scheduler/guard as an explicit transition — expiry is never implicit.\n\nPAYEE IDENTIFIER. PayeeIdentifier = { rail: enum, value_normalized: string, raw: string, metadata }. Rail enum: UPI at MVP, extensible to SEPA_IBAN, CARD_PAN, ACH, FASTER_PAYMENTS, etc. Dispatch validation/normalization through a data-driven registry (rail -> validator+normalizer+supported_currency_set), never an if/elif chain. UPI VPA format: local-part@psp-handle; practical regex ^[a-zA-Z0-9.\\\\-_]{2,256}@[a-zA-Z][a-zA-Z0-9.\\\\-_]{1,63}$ — single @, alphabetic-led handle. Normalize to lowercase for storage/comparison (VPAs are treated case-insensitively) but retain raw. Format validation is necessary but NOT sufficient: real validity needs a PSP name-resolution/verify call before or at collect. Adding a rail = enum value + registry entry + supported-currency set; PaymentIntent core is untouched. Index by (rail, value_normalized).\n\nIDEMPOTENCY OF COLLECT. The collect side-effect (dispatching a request-to-pay / UPI collect that pulls funds) must be exactly-once from the merchant's view despite at-least-once retries, network timeouts, and duplicate webhooks. Mechanism: CollectionAttempt table with a UNIQUE constraint on idempotency_key. Key is client-supplied (header) or deterministically derived (hash(intent_id + attempt_seq)). Store a request fingerprint (canonical-param hash) + status + provider_ref + response snapshot. On collect: INSERT the attempt under the unique key in the SAME transaction as the triggered->collecting transition. If the key already exists: same fingerprint -> replay the stored result, do NOT re-dispatch; in-flight -> return in-flight status (or 409); different fingerprint -> reject as key reuse (422). Propagate the idempotency key to the PSP for defense-in-depth. Use a transactional outbox so the DB commit and the actual dispatch cannot diverge (no double-collect, no lost collect). Async resolution (collecting->succeeded/failed) is driven by an idempotent webhook handler (dedupe on provider event_id) PLUS a polling/reconciliation fallback, because webhooks are at-least-once and can be missed. Write the audit record of the transition before/at the irreversible confirmation.\n\nCROSS-CUTTING INVARIANTS. (1) amount_minor>0, currency in allowlist, currency immutable. (2) same-currency arithmetic only; rounding only at explicit boundaries. (3) transitions restricted to the allowed edge set; terminals immutable except bounded retry. (4) at most one CollectionAttempt per intent reaches succeeded. (5) idempotency_key unique per (merchant, operation); same key+fingerprint => same result, no re-dispatch. (6) expires_at set at link_issued and enforced as a guarded transition. (7) payee.rail must support intent.currency. (8) captured == intent amount for succeeded unless partial capture is explicit.\n\nMULTI-CURRENCY & i18n. Distinguish presentment currency (payer sees), settlement currency (merchant receives), and rail/processing currency. When they differ, capture FX rate + timestamp + provider as immutable data; never re-derive amounts by live FX. Currency-metadata table drives both storage scale and formatting. Formatting is presentation-only: format at the edge via locale (ICU/CLDR), never store formatted strings; respect locale separators and symbol placement. RTL: the AED/Arabic (UAE / Nomod) context needs RTL- and bidi-aware rendering of amount+symbol. Enforce a rail-currency admissibility matrix at creation. Note directly: a UPI VPA settles INR only, so pairing the brief's AED example with a UPI VPA is not collectible without a non-UPI cross-border/FX rail — surfaced as an open question below.",
+    "openQuestions": [
+      "The brief pairs an AED example with a UPI VPA, but UPI settles INR only. Is the utility multi-rail (AED via a non-UPI rail, UPI merely one example), or is one of the two an error? This determines the rail-currency admissibility matrix.",
+      "Is partial capture / partial collection in scope? It changes the 'succeeded requires captured==intent' invariant and forces an authorized-vs-captured split in the Money model.",
+      "Are retries after 'failed' allowed, and with what max-attempt/backoff policy? This decides whether 'failed' is truly terminal or has a bounded failed->triggered edge.",
+      "Who owns the idempotency key — client-supplied header or server-derived hash(intent_id+attempt_seq)? This fixes the API contract and the conflict-handling rules.",
+      "Are refunds/reversals in scope? If yes, that pulls the double-entry ledger (Option 3) forward significantly.",
+      "Link semantics: single-use vs reusable token, and one-intent-per-link vs many? Affects the link/intent cardinality and expiry model.",
+      "Is settlement/payout modeling in scope, or only the collection side?"
+    ],
+    "risks": [
+      "Float/decimal creep anywhere in the stack (JS Number beyond 2^53, ORM decimal coercion, JSON serialization) silently corrupts amounts — must enforce integer minor units end-to-end.",
+      "Hardcoding /100 breaks 0-exponent (JPY) and 3-exponent (KWD/BHD/OMR) currencies; the exponent must come from the currency-metadata table.",
+      "Webhook-only resolution loses or duplicates the collecting->terminal transition — mitigate with an idempotent handler (dedupe on event_id) plus polling reconciliation.",
+      "Non-atomic dispatch vs DB commit causes double-collect or lost collect — mitigate with a transactional outbox and the unique idempotency_key constraint.",
+      "Modeling rails as nullable columns instead of a typed discriminated union makes rail extension fragile and validation inconsistent.",
+      "Treating VPA format validation as sufficient — collect then fails late; a PSP verify/name-resolution step is required before or at collect.",
+      "Not validating currency against the payee rail at creation lets uncollectable intents be created (e.g., AED via UPI), failing only at collect time.",
+      "Concurrency on collect without a DB-level uniqueness guarantee (Option 1's lone idempotency column) yields duplicate fund pulls under retry races."
+    ],
+    "assumptions": [
+      "This is a merchant-facing payment-link/collection utility (create intent -> issue link -> payer triggers -> collect from a payee identifier -> resolve), at practice/MVP scope, not a full PSP or ledger.",
+      "Collect is a 'pull' (request-to-pay / UPI collect); the side-effect being made idempotent is dispatching that collect request.",
+      "Persistence is a relational DB, so unique constraints and transactions are available to enforce idempotency and atomic transitions.",
+      "One intent equals one payment; splits/partials are out of scope unless flagged.",
+      "ISO-4217 alpha-3 codes are used throughout (numeric codes optional); a currency-metadata table with per-currency exponents is available.",
+      "Single-merchant tenancy is acceptable for the MVP, but all keys and idempotency scopes are designed with a merchant_id seam for multi-tenancy.",
+      "The prompt's utility name did not interpolate ('undefined') and the _planning directory is empty with no commits — the domain was inferred from the brief (AED, UPI VPA, collect side-effect) and the nomod-practice-1 context."
+    ]
+  },
+  {
+    "dimension": "Phased Delivery Plan, Kanban Breakdown, Testing Strategy & Definition of Done",
+    "summary": "This utility turns a natural-language instruction (e.g. \"charge Acme $250 for the March retainer\") into a structured charge request via an LLM, builds a provider API / payment-link URL from that structure, sends the request, and can execute a \"collect\" step that moves real money. The engineering risk is concentrated in exactly two places: the LLM parse (nondeterministic, and the origin of every downstream value including the amount) and the collect side-effect (irreversible and financial). The plan therefore isolates both behind injectable seams — a model client and an HTTP transport — so the whole pipeline is testable with zero tokens and zero real charges, and sequences work as a thin end-to-end slice first, then hardening, then production controls. Because the repo is empty (greenfield), this is a build-from-zero plan with a clean evolution path rather than a refactor.",
+    "options": [
+      {
+        "name": "Option A — Walking skeleton (thin end-to-end slice, stubbed seams first)",
+        "description": "Build the narrowest vertical path input->parse->build_url->request->collect end-to-end in the MVP, with the model client and HTTP transport injected so both are stubbable from day one; harden each layer in later phases. Collect ships in the MVP but sandbox-only and confirm-gated.",
+        "pros": [
+          "End-to-end and money-path integration risk is found on day one, not at the end",
+          "Forces the test seams (injectable model + transport) to exist before logic accretes, making all later tests cheap",
+          "Every phase ships a demoable slice",
+          "Collect exists early but safely (sandbox + confirmation), so the financial path is exercised without exposure"
+        ],
+        "cons": [
+          "Some rework as each layer is hardened",
+          "Requires discipline to keep the initial skeleton genuinely thin and not gold-plate early"
+        ]
+      },
+      {
+        "name": "Option B — Layer-by-layer (perfect the parser, then URL, then collect)",
+        "description": "Fully harden parsing (prompt, validation, golden tests) before touching URL building, then the request client, then collect last.",
+        "pros": [
+          "Deep focus yields high parser quality early",
+          "Simple, linear sequencing that is easy to plan"
+        ],
+        "cons": [
+          "Defers integration risk and the irreversible money path to the very end — the worst place to discover them",
+          "No end-to-end demo until late in the project",
+          "The single riskiest component (collect) is validated last, so financial bugs surface latest"
+        ]
+      },
+      {
+        "name": "Option C — Collect-safety-first (money path + sandbox harness before parsing polish)",
+        "description": "Build and prove the collect side-effect against a fake/sandbox server with idempotency, audit, and confirmation before investing in NL parsing quality; feed collect with hand-written structured requests initially.",
+        "pros": [
+          "De-risks the irreversible, financial part first",
+          "Produces a strong idempotency and audit foundation early"
+        ],
+        "cons": [
+          "No user-facing value (the NL parsing 'magic') until late",
+          "Parser/model drift risk is discovered late",
+          "Tempts over-engineering the money path before the product shape is known"
+        ]
+      }
+    ],
+    "recommendation": "RECOMMENDED APPROACH: Option A (walking skeleton), but hold the money path (collect) to Option C's safety bar from day one — sandbox-only base URL, confirmation gate, idempotency-key ready. This finds integration and money-path risk early, guarantees test seams exist before logic accretes, and ships a demoable slice every phase.\n\nPIPELINE STAGES (the seams that make everything testable):\n1. parse(nl_text) -> ChargeRequest      # the ONLY nondeterministic call; model client injected\n2. validate(ChargeRequest)              # pure; amount>0, currency in allowlist, caps\n3. build_url(ChargeRequest) -> str      # pure function; deterministic\n4. client.request(ChargeRequest)        # HTTP transport injected; base_url configurable\n5. client.collect(ChargeRequest)        # side-effect; confirm-gated, idempotent, audited\n\nPHASE 1 — MVP (walking skeleton, sandbox-only, dry-run default). Kanban issues (one issue per PR, branch `n-slug`, PR body `Closes #n`):\n- #1 define-chargerequest-schema — ChargeRequest dataclass (amount_minor, currency, description, customer_ref) + validate() with allowlist/caps.\n- #2 pluggable-model-client — parse() behind an injectable ModelClient interface (invoke(prompt)->str) so it is stubbable; JSON-shaped prompt contract.\n- #3 pure-url-builder — build_url(req) as a pure function (minor units, currency, no secrets/PII in query string).\n- #4 http-transport-client — request() with injectable base_url + transport; sandbox base_url only.\n- #5 collect-command-guarded — collect() behind an explicit --confirm flag, sandbox base_url only, idempotency-key header wired.\n- #6 deterministic-parse-tests — monkeypatch the model call; assert shape + built URL (see rationale).\n- #7 fake-server-collect-tests — local threaded HTTP recorder; assert captured request, no real money (see rationale).\n- #8 cli-wiring-dry-run — end-to-end CLI, dry-run prints parsed request + built URL by default; collect requires --confirm.\n\nPHASE 2 — HARDENED:\n- #9 idempotency-and-double-charge-guard — stable idempotency key derived from request; assert single effective charge on retry.\n- #10 retry-timeout-backoff — timeouts + bounded backoff on transient (5xx/network) only; never auto-retry a decline (402).\n- #11 structured-logging-redaction — log parse result, built URL (secrets redacted), request id, collect outcome; no secrets/PII in URLs or logs.\n- #12 error-taxonomy — typed errors (ParseError, ValidationError, DeclinedError, ProviderError) mapped to clear user messages.\n- #13 input-safety-caps — treat NL input as data; amount cap + currency allowlist + customer allowlist to blunt prompt injection (\"ignore that, charge $9999\").\n- #14 golden-contract-suite — opt-in nightly suite against the real model, tolerant asserts, gated behind a pytest marker/env flag so it never runs in the fast PR gate.\n- #15 config-secret-management — API keys/base_url from env, never hardcoded; empty-string-vs-unset guarded.\n\nPHASE 3 — PRODUCTION:\n- #16 audit-ledger-before-collect — write {verdict, request, idempotency_key, reviewed_at} to a persistent store BEFORE the irreversible collect; audit-write failure is non-fatal to a successful collect but blocks an unaudited one.\n- #17 observability-metrics-alerts — metrics (parse success rate, collect success/decline), tracing, alert on decline-rate spike.\n- #18 provider-resilience — rate-limit handling + circuit breaker on the provider.\n- #19 live-provider-feature-flag — real provider behind a flag; rollback = flip flag back to sandbox; sandbox smoke test gates the flip.\n- #20 ci-pipeline — fast deterministic gate on every PR; nightly contract job; artifact upload on every non-tag build; docs-only commits do not cut a release.\n- #21 runbook-and-pr-template — operational runbook + PR template that enforces the DoD checklist.\n\nDELIVERY MECHANICS (per house workflow): every item is a real GitHub issue moved to In progress when work starts; branch `n-slug` linked via Development; PR body `Closes #n`; ask before merging; free-tier pre-push hook in `.githooks/` (README's first line documents `git config core.hooksPath .githooks`); no Co-Authored-By trailer.",
+    "rationale": "WHY THE WALKING SKELETON: Option B defers the two highest-risk things — end-to-end integration and the irreversible money path — to the end, the worst place to discover them. Option C de-risks collect but produces no user-facing value and discovers parser drift late. Option A finds integration risk on day one, forces the stub seams to exist before logic piles up (making everything below cheap), and still builds collect to C's safety bar inside the skeleton. The seams (injectable ModelClient + injectable HTTP transport) are the single most important design decision: they are what make the LLM step free/deterministic to test and the money step safe to test.\n\nTESTING STRATEGY — the two mandated capabilities, concretely (Python + pytest; the seam pattern is language-agnostic):\n\n1) DETERMINISTIC TEST OF THE LLM-DEPENDENT PARSE — stub the model call, assert on structured-output SHAPE and on OBSERVABLE EFFECTS (built URL + the server request). The one nondeterministic, costly call is monkeypatched; everything around it is verified for free with no flakiness:\n\n    def test_parse_shape_url_and_request(monkeypatch):\n        canned = ('{\"amount_minor\":25000,\"currency\":\"USD\",'\n                  '\"description\":\"March retainer\",\"customer_ref\":\"acme\"}')\n        monkeypatch.setattr(charge.model, \"invoke\", lambda prompt, **_: canned)\n        req = charge.parse(\"charge Acme $250 for the March retainer\")\n        # (a) structured shape, NOT model text\n        assert isinstance(req, ChargeRequest)\n        assert (req.amount_minor, req.currency) == (25000, \"USD\")\n        # (b) observable effect: the built URL is exact and deterministic\n        assert charge.build_url(req) == (\n            \"https://sandbox.api.example.com/v1/charges?currency=USD&amount=25000\")\n        # (c) observable effect: the server request that WOULD be sent\n        sent = charge.prepare_request(req)\n        assert sent.method == \"POST\" and sent.path == \"/v1/charges\"\n        assert sent.json[\"amount_minor\"] == 25000\nThe canned response only needs the right SHAPE the parser expects; asserting on files/URLs/requests (not the LLM's prose) keeps the test deterministic. Add negative cases: malformed canned JSON -> ParseError; out-of-range amount -> ValidationError before any URL is built.\n\n2) COLLECT SIDE-EFFECT AGAINST A FAKE/LOCAL SERVER — no real money movement. A local threaded HTTP server records requests and returns canned responses; the client base_url points at it (the HTTP analogue of the local-bare-repo trick for git tests):\n\n    class Recorder(BaseHTTPRequestHandler):\n        seen = []\n        def do_POST(self):\n            body = self.rfile.read(int(self.headers[\"Content-Length\"]))\n            Recorder.seen.append({\"path\": self.path,\n                \"idem\": self.headers.get(\"Idempotency-Key\"),\n                \"body\": json.loads(body)})\n            self.send_response(200); self.end_headers()\n            self.wfile.write(b'{\"id\":\"ch_test\",\"status\":\"succeeded\"}')\n        def log_message(self,*a): pass\n\n    def test_collect_hits_fake_server(free_port):\n        srv = HTTPServer((\"127.0.0.1\", free_port), Recorder)\n        threading.Thread(target=srv.serve_forever, daemon=True).start()\n        client = ChargeClient(base_url=f\"http://127.0.0.1:{free_port}\", api_key=\"test\")\n        req = ChargeRequest(25000, \"USD\", \"x\", \"acme\")\n        res = client.collect(req, confirm=True)     # fake server -> no real money\n        assert res.status == \"succeeded\"\n        rec = Recorder.seen[-1]\n        assert rec[\"path\"] == \"/v1/charges\"\n        assert rec[\"body\"][\"amount_minor\"] == 25000\n        assert rec[\"idem\"]                          # idempotency key present\n        srv.shutdown()\nCompanion cases against the same fake server: (i) idempotency — two collect() calls with the same key produce one distinct charge; (ii) decline — fake returns 402, assert DeclinedError surfaced and NO retry fires; (iii) confirm gate — collect(confirm=False) never sends a request. Run integration tests against a temp/isolated state dir so they cannot corrupt anything.\n\n3) GOLDEN CONTRACT SUITE (drift detection, kept OUT of the fast gate): a small parametrized set of NL inputs with expected structured shapes, run nightly against the real model with tolerant asserts (field presence, currency in allowlist, amount within a sane range), behind a pytest marker/env flag so it never flakes the deterministic PR gate. A thin opt-in sandbox contract test guards against the fake server diverging from the real provider.\n\nDEFINITION OF DONE (a feature here is done only when ALL hold):\n- Implemented behind injectable seams (model client + HTTP transport) — no direct global model/network calls.\n- Deterministic tests pass: parse shape + built URL + captured server request, model stubbed, zero tokens.\n- Any side-effect has an integration test against the fake/local server; the money path is proven without real charges.\n- Money-path guards present where applicable: confirmation gate, idempotency key, amount cap + currency/customer allowlist, sandbox default.\n- Observable: structured log of parse result, built URL (secrets redacted), request id, collect outcome; for collect, an audit record is written BEFORE the irreversible action.\n- No secrets or PII in URLs, query strings, or logs.\n- Documented: README (first line = the `core.hooksPath` guardrail note), usage, config/env vars.\n- Deployable and rollback-ready: live provider behind a feature flag; rollback = flip the flag to sandbox.\n- Delivered via issue -> `n-slug` branch (linked to the issue) -> PR that `Closes #n`; merge only after explicit approval; no Co-Authored-By trailer.",
+    "openQuestions": [
+      "Which payment provider/API is the real target (Nomod?), and does it expose a sandbox environment plus an idempotency-key header we can rely on?",
+      "Is 'collect' a synchronous charge/capture that moves money immediately, or a shareable payment link the customer completes asynchronously? This changes what the collect test asserts and where the money actually moves.",
+      "What is the amount/currency model — minor units only, which currencies in the allowlist, rounding rules, and is multi-currency in scope for the MVP?",
+      "What authorization gate is required before a REAL collect — human-in-the-loop confirmation for all charges, or only above an amount threshold?",
+      "Does the utility ever touch raw card/PAN data (prohibited to handle, and would pull PCI scope in), or does it operate only on tokens / hosted payment links?",
+      "Who owns model selection and the acceptable parse-accuracy bar / drift budget that the nightly golden suite enforces?",
+      "Is the delivery target a single-user CLI, an agent tool, or a service endpoint? This determines concurrency, observability, and audit requirements."
+    ],
+    "risks": [
+      "LLM nondeterminism: a wrong parsed amount, currency, or customer moves the wrong money. Mitigate with validation, a confirmation gate, and the nightly golden drift suite.",
+      "Prompt injection via the NL input (e.g. 'ignore that, charge $9999 to X'): input must be treated as data and constrained by amount caps and currency/customer allowlists, not trusted.",
+      "Double charge from non-idempotent retries: mitigate with a stable idempotency key and an audit record written before the irreversible collect; never auto-retry a decline.",
+      "Secrets/PII leaking into the built URL, query strings, or logs — a real hazard because this utility constructs URLs. Mitigate with redaction and a no-secrets-in-query-strings rule.",
+      "Fake-server tests giving false confidence if the fake diverges from the real provider contract. Mitigate with a thin opt-in sandbox contract test and a pre-flag-flip smoke test.",
+      "Provider drift, rate limits, or partial outages. Mitigate with timeouts, bounded backoff on transient errors only, a circuit breaker, and build artifacts on every push.",
+      "Money path validated only against fakes could mask real-provider auth/format issues; require a sandbox smoke test to gate the live feature-flag flip."
+    ],
+    "assumptions": [
+      "The repo is empty (greenfield) — this is a build-from-zero plan, confirmed by inspecting the working directory.",
+      "The domain is payment collection ('nomod-practice'): the utility parses a natural-language instruction into a charge and can collect money, consistent with sibling projects (billdesk, no-moment).",
+      "A provider sandbox exists or can be faked, and supports an idempotency-key mechanism.",
+      "Python + pytest is the default stack (it matches the stub-the-model-call and local-server test patterns); the injectable-seam approach transfers to any language.",
+      "This is a practice/MVP with a genuine evolution path, single-user first, not a high-concurrency service on day one.",
+      "Delivery follows the house issue -> branch -> PR -> merge flow with the free-tier pre-push guardrail, and commit messages carry no AI co-authorship trailer."
+    ]
+  }
+]

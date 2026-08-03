@@ -1,0 +1,26 @@
+# Secrets — never commit signing keys or server credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Dependencies / build (stack TBD — kept ahead of implementation)
+node_modules/
+dist/
+build/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local scratch
+scratch/
+tmp/
