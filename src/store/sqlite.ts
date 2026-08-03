@@ -70,6 +70,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
 ];
 
+/** Decrypt a field, but tolerate a shredded tombstone (post-DPDP-erasure) gracefully. */
+function safeDecrypt(v: string): string {
+  return v.split(":").length === 3 ? decryptField(v) : v;
+}
+
 interface IntentRow {
   id: string; merchant_id: string; amount_minor: number; currency: string;
   payee_rail: string; payee_value_raw: string; payee_name: string | null;
@@ -284,6 +289,33 @@ export class SqliteStore implements Store {
     this.insertTransition(intentId, from, to, reason, now);
   }
 
+  purgeExpired(cutoff: number): number {
+    const ids = (this.db.prepare("SELECT id FROM payment_intent WHERE expires_at < ?").all(cutoff) as { id: string }[]).map((r) => r.id);
+    if (ids.length === 0) return 0;
+    this.db.exec("BEGIN");
+    try {
+      const del = (sql: string) => {
+        const stmt = this.db.prepare(sql);
+        for (const id of ids) stmt.run(id);
+      };
+      del("DELETE FROM state_transition WHERE intent_id = ?");
+      del("DELETE FROM collection_attempt WHERE intent_id = ?");
+      del("DELETE FROM payment_link WHERE intent_id = ?");
+      del("DELETE FROM payment_intent WHERE id = ?");
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+    return ids.length;
+  }
+
+  shredIntentPii(intentId: string): void {
+    this.db
+      .prepare("UPDATE payment_intent SET payee_value_raw='[shredded]', payee_value_norm='[shredded]', payee_name=NULL, purpose=NULL WHERE id=?")
+      .run(intentId);
+  }
+
   close(): void {
     this.db.close();
   }
@@ -307,7 +339,7 @@ export class SqliteStore implements Store {
       amountMinor: row.amount_minor,
       currency: row.currency,
       payeeRail: row.payee_rail as Rail,
-      payeeAlias: decryptField(row.payee_value_raw),
+      payeeAlias: safeDecrypt(row.payee_value_raw),
       status: row.status as IntentStatus,
       termsHash: row.terms_hash,
       schemaVersion: row.schema_version,
@@ -315,8 +347,8 @@ export class SqliteStore implements Store {
       createdBy: row.created_by,
       createdAt: row.created_at,
     };
-    if (row.payee_name) rec.payeeName = decryptField(row.payee_name);
-    if (row.purpose) rec.purpose = decryptField(row.purpose);
+    if (row.payee_name) rec.payeeName = safeDecrypt(row.payee_name);
+    if (row.purpose) rec.purpose = safeDecrypt(row.purpose);
     return rec;
   }
 

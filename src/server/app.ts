@@ -21,6 +21,7 @@ export interface Deps {
   merchantAuth?: MerchantAuthenticator; // ADR-0008; when set, create requires merchant auth
   railWebhookSecret?: string; // ADR-0009; when set, mounts the signed settlement webhook
   auditBeforeCollect?: (rec: { intentId: string; idempotencyKey: string; amountMinor: number; currency: string; at: number }) => void;
+  metrics?: import("../obs/metrics").Metrics; // observability counters (M3)
 }
 
 /**
@@ -217,6 +218,7 @@ export function buildApp(deps: Deps): FastifyInstance {
       return { error: "invalid_request", message: "confirm_terms_hash required" };
     }
     if (providedHash !== intent.termsHash) {
+      deps.metrics?.inc("collect_declined");
       reply.code(409);
       return { error: "terms_changed" };
     }
@@ -270,6 +272,7 @@ export function buildApp(deps: Deps): FastifyInstance {
       }
     }
 
+    deps.metrics?.inc("collect_dispatched");
     const snapshot = { id: intent.id, object: "payment_intent", status: "collecting", attempt: { id: attempt.id, status: "pending" } };
     try {
       const prov = await deps.provider.collect({
@@ -341,6 +344,11 @@ export function buildApp(deps: Deps): FastifyInstance {
     }
     return { object: "reconciled", status: body.status };
   });
+
+  // Observability (M3) — liveness/readiness + metrics snapshot
+  app.get("/healthz", async () => ({ status: "ok" }));
+  app.get("/readyz", async () => ({ status: "ready" }));
+  app.get("/metrics", async () => deps.metrics?.snapshot() ?? {});
 
   return app;
 }
