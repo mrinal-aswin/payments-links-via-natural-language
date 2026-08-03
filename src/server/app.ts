@@ -1,0 +1,165 @@
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import type { Store } from "../store/types";
+import type { IntentStatus } from "../domain/types";
+import { validate, type RawChargeInput } from "../domain/validate";
+import { ValidationError } from "../domain/errors";
+import { termsHash } from "../parser/confirm";
+import { csprngToken, managementToken } from "../util/ids";
+import { TERMINAL_STATUSES } from "../domain/types";
+
+export interface Deps {
+  store: Store;
+  publicBaseUrl: string;
+  now?: () => number;
+}
+
+/**
+ * The HTTP surface (spec/04). Custom-method actions are expressed as sub-path
+ * segments (`/:id/cancel`) for Fastify-native routing. Create is anonymous; the
+ * link carries only the opaque token; resolve is leak-proof with a uniform 404.
+ */
+export function buildApp(deps: Deps): FastifyInstance {
+  const app = Fastify({ logger: false });
+  const now = () => (deps.now ? deps.now() : Date.now());
+  const createReplay = new Map<string, unknown>(); // Idempotency-Key -> stored response
+
+  function leakProofHeaders(reply: import("fastify").FastifyReply): void {
+    reply
+      .header("X-Robots-Tag", "noindex, nofollow")
+      .header("Referrer-Policy", "no-referrer")
+      .header("Cache-Control", "no-store");
+  }
+
+  function unresolvable(r: { intent: { status: IntentStatus }; link: { revokedAt?: number; expiresAt: number } } | null, ts: number): boolean {
+    if (!r) return true;
+    if (r.link.revokedAt !== undefined) return true;
+    if (r.link.expiresAt < ts) return true;
+    return r.intent.status === "canceled" || r.intent.status === "expired";
+  }
+
+  // 1) Create payment intent — ANONYMOUS (no Authorization)
+  app.post("/v1/payment-intents", async (req, reply) => {
+    const idem = req.headers["idempotency-key"];
+    if (typeof idem === "string" && createReplay.has(idem)) {
+      reply.code(201);
+      return createReplay.get(idem);
+    }
+    let charge;
+    try {
+      charge = validate(req.body as RawChargeInput);
+    } catch (e) {
+      if (e instanceof ValidationError) {
+        reply.code(400);
+        return { error: "invalid_request", fields: e.fields };
+      }
+      throw e;
+    }
+    const token = csprngToken();
+    const mgmt = managementToken();
+    const ts = now();
+    const { intent, link } = deps.store.createIntentWithLink({
+      charge,
+      token,
+      managementToken: mgmt,
+      termsHash: termsHash(charge),
+      createdBy: req.ip || "anon",
+      now: ts,
+    });
+    const resp = {
+      id: intent.id,
+      object: "payment_intent",
+      status: intent.status,
+      amount_minor: intent.amountMinor,
+      currency: intent.currency,
+      schema_version: intent.schemaVersion,
+      management_token: mgmt,
+      link: {
+        url: `${deps.publicBaseUrl}/i/${token}`,
+        token,
+        expires_at: new Date(link.expiresAt).toISOString(),
+      },
+    };
+    if (typeof idem === "string") createReplay.set(idem, resp);
+    reply.code(201);
+    return resp;
+  });
+
+  // 2) Resolve link — leak-proof, read-only, uniform 404
+  app.get("/v1/payment-intents/by-link/:token", async (req, reply) => {
+    const { token } = req.params as { token: string };
+    leakProofHeaders(reply);
+    const ts = now();
+    const r = deps.store.resolveByToken(token);
+    if (unresolvable(r, ts)) {
+      reply.code(404);
+      return { object: "not_found" };
+    }
+    deps.store.markLinkOpened(r!.intent.id, ts);
+    reply.code(200);
+    return { object: "payment_request", token, status: "active" }; // NO alias/amount/purpose
+  });
+
+  // 2b) Explicit gesture (POST) to load sensitive fields for the payer to review
+  app.post("/v1/payment-intents/by-link/:token/details", async (req, reply) => {
+    const { token } = req.params as { token: string };
+    reply.header("Cache-Control", "no-store");
+    const ts = now();
+    const r = deps.store.resolveByToken(token);
+    if (unresolvable(r, ts)) {
+      reply.code(404);
+      return { object: "not_found" };
+    }
+    const { intent } = r!;
+    return {
+      amount_minor: intent.amountMinor,
+      currency: intent.currency,
+      payee_alias: maskAlias(intent.payeeAlias),
+      payee_name: intent.payeeName ?? null,
+      purpose: intent.purpose ?? null,
+      terms_hash: intent.termsHash,
+    };
+  });
+
+  // 5) Cancel (pre-collect) — management token
+  app.post("/v1/payment-intents/:id/cancel", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const link = deps.store.getLinkByIntentId(id);
+    if (!link || bearer(req) !== link.managementToken) {
+      reply.code(401);
+      return { error: "unauthorized" };
+    }
+    if (!deps.store.cancelIntent(id, now())) {
+      reply.code(409);
+      return { error: "already_collected" };
+    }
+    return { id, status: "canceled" };
+  });
+
+  // 5b) Revoke link — management token
+  app.post("/v1/payment-intents/:id/revoke-link", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const link = deps.store.getLinkByIntentId(id);
+    if (!link || bearer(req) !== link.managementToken) {
+      reply.code(401);
+      return { error: "unauthorized" };
+    }
+    deps.store.revokeLink(link.token, now());
+    return { id, status: "revoked" };
+  });
+
+  return app;
+}
+
+function bearer(req: FastifyRequest): string | null {
+  const h = req.headers["authorization"];
+  if (typeof h !== "string") return null;
+  const m = /^Bearer\s+(.+)$/.exec(h);
+  return m ? m[1] : null;
+}
+
+function maskAlias(alias: string): string {
+  if (alias.length <= 5) return "***";
+  return `${alias.slice(0, 2)}***${alias.slice(-3)}`;
+}
+
+export { TERMINAL_STATUSES };

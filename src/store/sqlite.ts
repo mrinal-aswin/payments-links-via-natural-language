@@ -155,7 +155,15 @@ export class SqliteStore implements Store {
 
   private getLink(token: string): LinkRecord | null {
     const row = this.db.prepare("SELECT * FROM payment_link WHERE token = ?").get(token) as LinkRow | undefined;
-    if (!row) return null;
+    return row ? this.mapLink(row) : null;
+  }
+
+  getLinkByIntentId(intentId: string): LinkRecord | null {
+    const row = this.db.prepare("SELECT * FROM payment_link WHERE intent_id = ?").get(intentId) as LinkRow | undefined;
+    return row ? this.mapLink(row) : null;
+  }
+
+  private mapLink(row: LinkRow): LinkRecord {
     return {
       token: row.token,
       intentId: row.intent_id,
