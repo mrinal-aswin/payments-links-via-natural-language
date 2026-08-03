@@ -62,6 +62,26 @@ Start here: [`_planning/decisions/README.md`](_planning/decisions/README.md)
 (the ADR index) → then the [spec](_planning/spec/) and
 [blueprint](_planning/blueprint/).
 
+## Running it (practice build — mock rail, no real money)
+
+```bash
+git config core.hooksPath .githooks    # enable the main-push guard (first thing)
+npm install
+npm run typecheck && npm test          # deterministic, zero-token, no network
+
+# See the whole thing work — natural language in, collect link out:
+npm run cli -- demo "Collect AED 500 from ranjith, whose Id is ranjit@upi for design works"
+
+# Or step by step:
+npm run cli -- parse  "Collect AED 500 from ranjith for design works"          # dry-run, creates nothing
+npm run cli -- create "Collect AED 500 from ranjith, id ranjit@upi for design" --confirm
+npm run start                          # run the HTTP server (mock rail) on :8787
+```
+
+Stack: TypeScript + Fastify + Zod + `node:sqlite` (behind a store port) + commander,
+tested with vitest. The rail is a `MockProvider` behind a Provider port; a live rail
+is refused until payer auth exists (M3).
+
 ## Canonical decisions (source of truth = ADRs 0001–0006)
 
 - **No payer auth in the MVP** → the MVP is **non-deployable** and the rail is
