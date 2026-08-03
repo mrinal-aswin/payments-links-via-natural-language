@@ -19,12 +19,30 @@ export function envStr(name: string, def: string): string {
 }
 
 /**
- * The LLM fallback is enabled ONLY when a model key is present. Both empty-string and
- * unset resolve to disabled — a missing credential disables the LLM path rather than
- * crashing the deterministic rules core (ADR-0006 config guard).
+ * The model API key. `MODEL_API_KEY` is the single, provider-agnostic gate — put your
+ * Gemini key here. Both empty-string and unset resolve to "" (the empty-vs-unset guard).
+ */
+export function modelApiKey(): string {
+  return envStr("MODEL_API_KEY", "");
+}
+
+/**
+ * The LLM fallback is enabled ONLY when a model key is present. A missing credential
+ * disables the LLM path rather than crashing the deterministic rules core (ADR-0006 /
+ * ADR-0011 config guard).
  */
 export function modelEnabled(): boolean {
-  return envStr("MODEL_API_KEY", "") !== "";
+  return modelApiKey() !== "";
+}
+
+/** LLM provider id behind the ModelClient port (ADR-0011). Defaults to "gemini". */
+export function modelProvider(): string {
+  return envStr("MODEL_PROVIDER", "gemini").trim().toLowerCase();
+}
+
+/** Model id sent in the provider request. Defaults to a stable Gemini flash model. */
+export function modelId(): string {
+  return envStr("MODEL_ID", "gemini-2.5-flash");
 }
 
 export const NON_DEPLOYABLE_BANNER = [
