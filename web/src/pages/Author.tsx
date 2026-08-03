@@ -4,7 +4,13 @@ import { useSession } from "../session";
 import { Button, Card, FlagChip, AmountDisplay, CopyField, TextArea, QRCanvas, useToast } from "../ui";
 
 const EXAMPLE = "Collect AED 500 from ranjith, whose Id is ranjit@upi for design works";
-const CHIPS = ["Collect AED 120 from sara for tutoring", "Collect 1,500 from acct-8842 for rent"];
+// Presets that parse on the deterministic RULES alone (each has an explicit payee handle + amount),
+// so picking one and hitting Parse never needs the LLM. Keep them rules-parseable when editing.
+const CHIPS = [
+  "Collect AED 120 from sara, id sara@okaxis, for tutoring",
+  "Collect AED 1,500 to rent@ybl for rent",
+  "Collect AED 40 from chai@upi for chai",
+];
 
 export default function Author() {
   const api = useApi();
